@@ -1,6 +1,7 @@
 use std::io;
 #[cfg(unix)]
 use std::os::fd::OwnedFd;
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 
@@ -31,6 +32,7 @@ pub(super) struct DesiredTun {
     inet4: Option<Prefix>,
     ipv6: bool,
     redirect: Result<Option<Redirect>, Refusal>,
+    bypass_executables: Vec<PathBuf>,
 }
 
 impl DesiredTun {
@@ -39,6 +41,7 @@ impl DesiredTun {
         inet4: Option<Prefix>,
         ipv6: bool,
         redirect: Result<Option<Redirect>, Refusal>,
+        bypass_executables: Vec<PathBuf>,
     ) -> Self {
         let mut config = tun.clone();
         config.auto_redirect = matches!(redirect, Ok(Some(_)));
@@ -54,6 +57,7 @@ impl DesiredTun {
             inet4,
             ipv6,
             redirect,
+            bypass_executables,
         }
     }
 }
@@ -162,7 +166,8 @@ impl Engine {
     pub(super) async fn reconcile_tun(&self, applied: &Applied) {
         let ipv6 = applied.general.ipv6 && host_has_ipv6(&concord_platform::interface_addrs());
         let redirect = redirect::resolved(&applied.tun, applied.general.routing_mark);
-        let desired = DesiredTun::of(&applied.tun, applied.tun_inet4, ipv6, redirect);
+        let bypass = crate::lazycat::bypass_executables(&applied.lazycat);
+        let desired = DesiredTun::of(&applied.tun, applied.tun_inet4, ipv6, redirect, bypass);
         let mut slot = self.tun.lock().await;
         let same = lock(&self.tun_config).as_ref() == Some(&desired);
         if same && slot.running() {
@@ -173,6 +178,7 @@ impl Engine {
         let asked = concord_tun::AUTO_REDIRECT && applied.tun.enable && applied.tun.auto_redirect;
         let options = TunOptions {
             auto_redirect: desired.redirect.clone().unwrap_or_default(),
+            bypass_executables: desired.bypass_executables.clone(),
             ..options_of(
                 &desired.config,
                 desired.inet4,
@@ -340,7 +346,7 @@ mod tests {
     }
 
     fn target(tun: &TunConfig, redirect: Option<Redirect>) -> DesiredTun {
-        DesiredTun::of(tun, None, true, Ok(redirect))
+        DesiredTun::of(tun, None, true, Ok(redirect), Vec::new())
     }
 
     fn redirecting() -> TunConfig {
@@ -392,5 +398,49 @@ mod tests {
         }
         SETS[0](&mut tun);
         assert_ne!(target(&tun, defaults), running);
+    }
+
+    #[test]
+    fn lazycat_only_changes_desired_tun_when_bypass_executable_toggles() {
+        use concord_config::lazycat::LazycatConfig;
+
+        let desired_for = |lc: &LazycatConfig| {
+            DesiredTun::of(
+                &TunConfig::default(),
+                None,
+                true,
+                Ok(None),
+                crate::lazycat::bypass_executables(lc),
+            )
+        };
+        let off = LazycatConfig {
+            enable: false,
+            bypass_executable: "/opt/lzc".into(),
+            ..LazycatConfig::default()
+        };
+        let on_no_bypass = LazycatConfig {
+            enable: true,
+            proxy_addr: "127.0.0.1:12345".into(),
+            domains: vec!["heiyu.space".into()],
+            ..LazycatConfig::default()
+        };
+        let on_other_domains = LazycatConfig {
+            enable: true,
+            proxy_addr: "127.0.0.1:54321".into(),
+            username: "u".into(),
+            password: "p".into(),
+            domains: vec!["*.heiyu.space".into()],
+            bypass_executable: "/opt/lzc".into(),
+        };
+        let on_same_bypass = LazycatConfig {
+            enable: true,
+            proxy_addr: "127.0.0.1:11111".into(),
+            domains: vec!["a.heiyu.space".into()],
+            bypass_executable: "/opt/lzc".into(),
+            ..LazycatConfig::default()
+        };
+        assert_eq!(desired_for(&off), desired_for(&on_no_bypass));
+        assert_ne!(desired_for(&off), desired_for(&on_other_domains));
+        assert_eq!(desired_for(&on_other_domains), desired_for(&on_same_bypass));
     }
 }

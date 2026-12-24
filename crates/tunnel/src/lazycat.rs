@@ -1,0 +1,236 @@
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+
+use concord_common::Outbound;
+use concord_common::addr::unmap;
+
+pub const LAZYCAT: &str = "LAZYCAT";
+
+const CONTROL_DOMAINS: [&str; 3] = ["lazycat.cloud", "lazycat.ai", "lazycatmicroserver.com"];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LazycatDomain {
+    pattern: String,
+    wildcard: bool,
+}
+
+impl LazycatDomain {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let normalized = normalize_host(raw);
+        if normalized.is_empty() {
+            return None;
+        }
+        if let Some(rest) = normalized.strip_prefix("*.") {
+            let suffix = rest.trim_start_matches('.');
+            if suffix.is_empty() {
+                return None;
+            }
+            Some(LazycatDomain {
+                pattern: suffix.to_string(),
+                wildcard: true,
+            })
+        } else {
+            Some(LazycatDomain {
+                pattern: normalized,
+                wildcard: false,
+            })
+        }
+    }
+
+    pub fn matches(&self, normalized_host: &str) -> bool {
+        if self.wildcard {
+            normalized_host
+                .strip_suffix(self.pattern.as_str())
+                .is_some_and(|prefix| prefix.ends_with('.') && prefix.len() > 1)
+        } else {
+            normalized_host == self.pattern
+        }
+    }
+
+    pub fn label(&self) -> String {
+        if self.wildcard {
+            format!("*.{}", self.pattern)
+        } else {
+            self.pattern.clone()
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct LazycatRuntime {
+    pub enabled: bool,
+    pub proxy_addr: Option<SocketAddr>,
+    pub domains: Vec<LazycatDomain>,
+    pub bypass_executable: Option<String>,
+    pub outbound: Option<Arc<dyn Outbound>>,
+    pub direct: Option<Arc<dyn Outbound>>,
+}
+
+impl LazycatRuntime {
+    pub fn compile_domains(domains: &[String]) -> Vec<LazycatDomain> {
+        domains
+            .iter()
+            .filter_map(|raw| LazycatDomain::parse(raw))
+            .collect()
+    }
+
+    pub fn matches_bypass_executable(&self, process_path: &str) -> bool {
+        self.bypass_executable
+            .as_deref()
+            .is_some_and(|bypass| executable_matches(process_path, bypass, cfg!(windows)))
+    }
+
+    pub fn matches_proxy_addr(
+        &self,
+        dst_ip: Option<IpAddr>,
+        host: Option<&str>,
+        port: u16,
+    ) -> bool {
+        let Some(proxy) = self.proxy_addr else {
+            return false;
+        };
+        if let Some(ip) = dst_ip {
+            return SocketAddr::new(unmap(ip), port) == proxy;
+        }
+        port == proxy.port()
+            && proxy.ip().is_loopback()
+            && host.is_some_and(|h| normalize_host(h) == "localhost")
+    }
+
+    pub fn is_control_domain(host: &str) -> bool {
+        let normalized = normalize_host(host);
+        if normalized.is_empty() {
+            return false;
+        }
+        CONTROL_DOMAINS.iter().any(|domain| {
+            normalized == *domain
+                || normalized
+                    .strip_suffix(domain)
+                    .is_some_and(|prefix| prefix.ends_with('.') && prefix.len() > 1)
+        })
+    }
+
+    pub fn match_domain(&self, host: &str) -> Option<String> {
+        let normalized = normalize_host(host);
+        if normalized.is_empty() {
+            return None;
+        }
+        self.domains
+            .iter()
+            .find(|rule| rule.matches(&normalized))
+            .map(LazycatDomain::label)
+    }
+}
+
+pub(crate) fn normalize_host(host: &str) -> String {
+    host.trim().trim_end_matches('.').to_ascii_lowercase()
+}
+
+pub(crate) fn executable_matches(process_path: &str, bypass_path: &str, windows: bool) -> bool {
+    let process = normalize_path(process_path, windows);
+    let bypass = normalize_path(bypass_path, windows);
+    !process.is_empty() && !bypass.is_empty() && process == bypass
+}
+
+fn normalize_path(path: &str, windows: bool) -> String {
+    let trimmed = path.trim();
+    if windows {
+        let slash_norm = trimmed.replace('/', "\\");
+        let stripped = slash_norm.strip_prefix(r"\\?\").unwrap_or(&slash_norm);
+        stripped.to_ascii_lowercase()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn domain_matching_handles_exact_wildcard_case_trailing_dot_and_empty() {
+        let rules = LazycatRuntime::compile_domains(&[
+            "".into(),
+            "   ".into(),
+            "*.".into(),
+            "Heiyu.Space.".into(),
+            "*.heiyu.space".into(),
+            "box.example.test.".into(),
+        ]);
+        let rt = LazycatRuntime {
+            enabled: true,
+            domains: rules,
+            ..LazycatRuntime::default()
+        };
+        assert_eq!(rt.match_domain("heiyu.space"), Some("heiyu.space".into()));
+        assert_eq!(rt.match_domain("HEIYU.SPACE."), Some("heiyu.space".into()));
+        assert_eq!(
+            rt.match_domain("a.heiyu.space"),
+            Some("*.heiyu.space".into())
+        );
+        assert_eq!(
+            rt.match_domain("a.b.c.HEIYU.SPACE."),
+            Some("*.heiyu.space".into())
+        );
+        assert_eq!(rt.match_domain("notheiyu.space"), None);
+        assert_eq!(rt.match_domain(".heiyu.space"), None);
+        assert_eq!(
+            rt.match_domain("BOX.EXAMPLE.TEST"),
+            Some("box.example.test".into())
+        );
+        assert_eq!(rt.match_domain("sub.box.example.test"), None);
+    }
+
+    #[test]
+    fn wildcard_only_does_not_match_apex_domain() {
+        let rt = LazycatRuntime {
+            enabled: true,
+            domains: LazycatRuntime::compile_domains(&["*.heiyu.space".into()]),
+            ..LazycatRuntime::default()
+        };
+        assert_eq!(rt.match_domain("heiyu.space"), None);
+        assert_eq!(
+            rt.match_domain("app.heiyu.space"),
+            Some("*.heiyu.space".into())
+        );
+    }
+
+    #[test]
+    fn control_domains_match_exact_and_subdomains_only() {
+        for matched in [
+            "lazycat.cloud",
+            "API.LAZYCAT.CLOUD.",
+            "a.b.lazycat.ai",
+            "lazycatmicroserver.com",
+            "push.lazycatmicroserver.com",
+        ] {
+            assert!(LazycatRuntime::is_control_domain(matched), "{matched}");
+        }
+        for missed in [
+            "",
+            "notlazycat.cloud",
+            "lazycat.cloud.evil.test",
+            ".lazycat.ai",
+            "heiyu.space",
+        ] {
+            assert!(!LazycatRuntime::is_control_domain(missed), "{missed}");
+        }
+    }
+
+    #[test]
+    fn executable_matching_handles_windows_case_and_separators() {
+        assert!(executable_matches(
+            r"C:\Program Files\LazyCat\Client.EXE",
+            "c:/program files/lazycat/client.exe",
+            true
+        ));
+        assert!(executable_matches(
+            r"\\?\C:\App\lzc.exe",
+            r"c:\app\lzc.exe",
+            true
+        ));
+        assert!(!executable_matches("/usr/bin/Lzc", "/usr/bin/lzc", false));
+        assert!(executable_matches("/usr/bin/lzc", "/usr/bin/lzc", false));
+        assert!(!executable_matches("", "/usr/bin/lzc", false));
+    }
+}

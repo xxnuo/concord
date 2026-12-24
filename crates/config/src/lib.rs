@@ -13,6 +13,7 @@ pub mod geox;
 pub mod group;
 pub mod hosts;
 pub mod keys;
+pub mod lazycat;
 pub mod lenient;
 pub mod listener;
 pub mod mesh;

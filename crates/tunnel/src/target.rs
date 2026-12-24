@@ -101,6 +101,9 @@ pub(crate) fn stream_target(
     if let Some(claimed) = decision.claimed_target(flow) {
         return claimed;
     }
+    if let Some(host) = &decision.lazycat_host {
+        return Address::Domain(host.clone(), flow.port);
+    }
     if let Some(host) = &flow.host
         && let Some(ip) = hosts_address(runtime, host)
     {

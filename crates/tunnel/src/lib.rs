@@ -4,6 +4,7 @@
 mod dns_upstream;
 mod fixed;
 mod flow;
+mod lazycat;
 mod route;
 mod runtime;
 mod smart;
@@ -18,6 +19,7 @@ mod usage;
 use concord_common::intercept;
 
 pub use dns_upstream::DnsUpstreams;
+pub use lazycat::{LAZYCAT, LazycatDomain, LazycatRuntime};
 pub use runtime::Parts as RuntimeParts;
 pub use runtime::{LiveOptions, Runtime, Tunnel, TunnelStatus};
 pub use table::{ConnTable, Registration, Tracked};

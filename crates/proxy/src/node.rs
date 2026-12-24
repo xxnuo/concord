@@ -226,8 +226,12 @@ pub(crate) struct Link {
 impl Link {
     /// A bare TCP connection to the server, for callers to add TLS and layers to.
     pub(crate) fn plain(def: &ProxyDef, server: &str, port: u16, tasks: &Tasks) -> Link {
+        Link::plain_egress(Egress::new(&def.name, &def.common), server, port, tasks)
+    }
+
+    pub(crate) fn plain_egress(egress: Egress, server: &str, port: u16, tasks: &Tasks) -> Link {
         Link {
-            egress: Egress::new(&def.name, &def.common),
+            egress,
             server: Address::new(server, port),
             tls: None,
             sni_fallback: server.to_string(),

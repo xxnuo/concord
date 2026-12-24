@@ -42,6 +42,7 @@
       "sub-rules",
       "ntp",
       "mesh",
+      "lazycat",
       "tls",
       "experimental",
       "external-controller",
@@ -421,6 +422,27 @@
     "inert": [],
     "defaults": {
       "enable": false
+    }
+  },
+  "lazycat": {
+    "t0": [],
+    "t1": [
+      "enable",
+      "proxy-addr",
+      "username",
+      "password",
+      "domains",
+      "bypass-executable"
+    ],
+    "t2": [],
+    "inert": [],
+    "defaults": {
+      "enable": false,
+      "proxy-addr": "",
+      "username": "",
+      "password": "",
+      "domains": [],
+      "bypass-executable": ""
     }
   },
   "geox-url": {

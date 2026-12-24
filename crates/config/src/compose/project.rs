@@ -13,7 +13,7 @@ const SECTIONS: [&str; 7] = [
 ];
 
 /// The top-level keys a load reads as sections of their own rather than as settings.
-const SECTION_KEYS: [&str; 17] = [
+const SECTION_KEYS: [&str; 18] = [
     "proxies",
     "proxy-groups",
     "proxy-providers",
@@ -28,6 +28,7 @@ const SECTION_KEYS: [&str; 17] = [
     "geox-url",
     "profile",
     "mesh",
+    "lazycat",
     "experimental",
     "tls",
     "mitm",

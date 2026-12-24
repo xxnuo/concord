@@ -176,5 +176,6 @@ impl Engine {
 /// Sets what `patch` saves over `profile`, before anything is built from it.
 fn set_over(patch: &GeneralPatch, profile: &mut Profile) {
     super::update::assign(&mut profile.general, &mut profile.tun, patch);
+    crate::lazycat::assign(&mut profile.lazycat, patch.lazycat.as_deref());
     crate::resources::GeoUrls::set_over(&mut profile.geo, &patch.geox_url);
 }

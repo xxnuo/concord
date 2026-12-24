@@ -11,6 +11,7 @@ mod faults;
 mod host;
 mod inbounds;
 mod lan;
+mod lazycat;
 #[cfg_attr(
     not(test),
     allow(dead_code, reason = "the engine hands it to the network it starts")
@@ -43,9 +44,9 @@ pub use concord_platform::{CallerScope, HomeDir};
 pub use engine::ListedProxyProvider;
 pub use engine::is_geox_key;
 pub use engine::{
-    ControllerPatch, Engine, EngineConfig, GeneralPatch, Installed, Legacy, LifeTicket,
-    MitmService, OnCommitted, Outcome, PeerAdmission, ProfileFile, ProfileSource, Providers,
-    SavedController, SelectFailure, SetupRequest, StartedFrom, TunPatch, UpdateRequest,
+    ControllerPatch, Engine, EngineConfig, GeneralPatch, Installed, LazycatPatch, Legacy,
+    LifeTicket, MitmService, OnCommitted, Outcome, PeerAdmission, ProfileFile, ProfileSource,
+    Providers, SavedController, SelectFailure, SetupRequest, StartedFrom, TunPatch, UpdateRequest,
 };
 pub use error::{Failure, Rejection};
 pub use faults::{Service, ServiceFault};

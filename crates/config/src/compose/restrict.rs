@@ -41,6 +41,7 @@ const RULES: &[(Scope, Path, Action)] = &[
     (Host, &["dns", "listen"], Address),
     (System, &["iptables", "enable"], Server),
     (System, &["ntp", "write-to-system"], Flag),
+    (System, &["lazycat"], Remove),
     (Certificate, &["tls", "custom-certificates"], Remove),
     (Certificate, &["tls", "custom-certifactes"], Remove),
 ];

@@ -1184,6 +1184,7 @@ fn test_runtime_built(
             mode: TunnelMode::Direct,
             ..Default::default()
         },
+        lazycat: Default::default(),
         refuse_all: profile.refuse_all,
     });
     tunnel.install(runtime.clone());
@@ -1205,6 +1206,7 @@ fn direct_decision(leaf: Arc<dyn Outbound>) -> Decision {
         http_pending: false,
         smart: false,
         claim: None,
+        lazycat_host: None,
     }
 }
 

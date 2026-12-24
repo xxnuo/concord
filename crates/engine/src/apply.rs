@@ -260,6 +260,7 @@ pub(crate) struct Applied {
     pub inbounds: crate::inbounds::Inbounds,
     pub inbound_tls: Option<Arc<dyn concord_inbound::TlsDialer>>,
     pub mesh: Option<concord_mesh::TailscaleSpec>,
+    pub lazycat: concord_config::lazycat::LazycatConfig,
     /// The ports of the node's addresses that lead to the device's loopback.
     pub peer_ports: concord_common::mesh::InboundPorts,
     pub stop: CancellationToken,
@@ -542,6 +543,11 @@ pub(crate) async fn build(
     log_warnings(&warnings.read());
     let deferred_geo = program.deferred_geo().to_vec();
 
+    let lazycat = crate::lazycat::build_runtime(
+        &profile.lazycat,
+        shared.loopback.clone(),
+        &shared.proxy_tasks.tasks(),
+    );
     let runtime = Runtime::new(concord_tunnel::RuntimeParts {
         program,
         outbounds: outbounds.clone(),
@@ -555,6 +561,7 @@ pub(crate) async fn build(
             mode: profile.general.mode,
             find_process_mode: profile.general.find_process_mode,
         },
+        lazycat,
         refuse_all: profile.refuse_all,
     });
     let (inbounds, carried) =
@@ -576,6 +583,7 @@ pub(crate) async fn build(
         ntp: profile.ntp,
         general: profile.general,
         mesh: mesh_spec,
+        lazycat: profile.lazycat,
         external_ui: None,
         peer_ports: Default::default(),
         stop: CancellationToken::new(),

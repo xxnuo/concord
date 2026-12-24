@@ -11,6 +11,7 @@ use crate::general::General;
 use crate::geox::GeoConfig;
 use crate::group::{GroupDef, GroupKind, find_group_cycle, parse_with_filter};
 use crate::hosts::{HostsConfig, parse_hosts};
+use crate::lazycat::LazycatConfig;
 use crate::mesh::MeshConfig;
 use crate::mitm::ScriptKind;
 use crate::mitm::modules::{AppliedModule, hosts_with_scripts, script_names};
@@ -53,6 +54,7 @@ pub struct Profile {
     pub geo: GeoConfig,
     pub ntp: NtpConfig,
     pub mesh: MeshConfig,
+    pub lazycat: LazycatConfig,
     pub proxies: Vec<ProxyDef>,
     pub quarantined: Vec<Quarantined>,
     pub quarantined_names: HashSet<String>,
@@ -108,6 +110,7 @@ impl Profile {
                 write_to_system: false,
             },
             mesh: MeshConfig::default(),
+            lazycat: LazycatConfig::default(),
             proxies: Vec::new(),
             quarantined: Vec::new(),
             quarantined_names: HashSet::new(),
@@ -498,7 +501,7 @@ fn resolve_groups(
     Ok((groups, refused))
 }
 
-fn note_ignored_sections(raw: &RawConfig, report: &mut LoadReport) {
+fn note_ignored_sections(raw: &RawConfig, dns: &DnsConfig, report: &mut LoadReport) {
     for key in [
         "certificate",
         "private-key",
@@ -518,6 +521,16 @@ fn note_ignored_sections(raw: &RawConfig, report: &mut LoadReport) {
             );
         }
     }
+    if dns.enable {
+        for key in dns.dhcp_keys() {
+            report.warn(
+                Cause::DhcpAsSystem,
+                key,
+                "a dhcp:// upstream is treated as system://: no DHCP client runs and its \
+                 servers are not bound to the interface",
+            );
+        }
+    }
 }
 
 pub fn load_raw(mut raw: RawConfig, options: &LoadOptions) -> Result<Profile> {
@@ -534,19 +547,10 @@ pub fn load_raw(mut raw: RawConfig, options: &LoadOptions) -> Result<Profile> {
     let geo = GeoConfig::from_map(&raw.geox_url)?;
     let hosts = parse_hosts(&raw.hosts, &mut report)?;
 
-    note_ignored_sections(&raw, &mut report);
-    if dns.enable {
-        for key in dns.dhcp_keys() {
-            report.warn(
-                Cause::DhcpAsSystem,
-                key,
-                "a dhcp:// upstream is treated as system://: no DHCP client runs and its \
-                 servers are not bound to the interface",
-            );
-        }
-    }
+    note_ignored_sections(&raw, &dns, &mut report);
 
     let mesh = MeshConfig::read(&raw.mesh)?;
+    let lazycat = LazycatConfig::read(&raw.lazycat)?;
     let mut names = Names::initial(&mesh);
     let mut proxies: Vec<ProxyDef> = Vec::with_capacity(raw.proxies.len());
     let mut quarantined: Vec<Quarantined> = Vec::new();
@@ -658,6 +662,7 @@ pub fn load_raw(mut raw: RawConfig, options: &LoadOptions) -> Result<Profile> {
         geo,
         ntp,
         mesh,
+        lazycat,
         proxies,
         quarantined_names: names.quarantined,
         quarantined,

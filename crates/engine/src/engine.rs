@@ -46,6 +46,8 @@ mod dns_reload_tests;
 mod events;
 #[cfg(test)]
 mod fetch_tests;
+#[cfg(test)]
+mod lazycat_tests;
 mod lifecycle;
 #[cfg(test)]
 mod lifecycle_tests;
@@ -74,7 +76,7 @@ use tun::TunSlot;
 mod update;
 mod views;
 
-pub use crate::accepted::{ControllerPatch, GeneralPatch, SavedController, TunPatch};
+pub use crate::accepted::{ControllerPatch, GeneralPatch, LazycatPatch, SavedController, TunPatch};
 pub use peer_ports::PeerAdmission;
 pub use providers::ListedProxyProvider;
 pub use update::is_geox_key;

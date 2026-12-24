@@ -89,7 +89,7 @@ mod tests {
     const MIHOMO_KEYS: &str = include_str!("../../../schema/mihomo-keys.json");
 
     /// Sections mihomo does not have.
-    const OWN_SECTIONS: [&str; 2] = ["mesh", "mesh.tailscale"];
+    const OWN_SECTIONS: [&str; 3] = ["mesh", "mesh.tailscale", "lazycat"];
 
     #[test]
     fn every_key_mihomo_decodes_has_a_tier() {
@@ -201,5 +201,6 @@ mod tests {
     fn mesh_tailscale_defaults_to_disabled() {
         let schema = config_schema();
         assert_eq!(schema["mesh.tailscale"]["defaults"]["enable"], json!(false));
+        assert_eq!(schema["lazycat"]["defaults"]["enable"], json!(false));
     }
 }

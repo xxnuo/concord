@@ -2,6 +2,7 @@ use std::ffi::c_void;
 use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
 use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::HANDLE;
@@ -100,8 +101,9 @@ fn uint32(key: GUID, value: u32) -> FWPM_FILTER_CONDITION0 {
 fn conditions(
     spec: &FilterSpec,
     app: *mut FWP_BYTE_BLOB,
+    bypass_apps: &[Option<AppId>],
     routers: &mut FWP_BYTE_ARRAY16,
-) -> Vec<FWPM_FILTER_CONDITION0> {
+) -> Option<Vec<FWPM_FILTER_CONDITION0>> {
     let mut out = Vec::new();
     for cond in &spec.conds {
         match *cond {
@@ -109,6 +111,13 @@ fn conditions(
                 let mut cond = condition(FWPM_CONDITION_ALE_APP_ID);
                 cond.conditionValue.r#type = FWP_BYTE_BLOB_TYPE;
                 cond.conditionValue.Anonymous.byteBlob = app;
+                out.push(cond);
+            }
+            Cond::BypassProcess(index) => {
+                let blob = bypass_apps.get(index).and_then(Option::as_ref)?.0;
+                let mut cond = condition(FWPM_CONDITION_ALE_APP_ID);
+                cond.conditionValue.r#type = FWP_BYTE_BLOB_TYPE;
+                cond.conditionValue.Anonymous.byteBlob = blob;
                 out.push(cond);
             }
             Cond::Interface(index) => out.push(uint32(FWPM_CONDITION_INTERFACE_INDEX, index)),
@@ -130,7 +139,15 @@ fn conditions(
             }
         }
     }
-    out
+    Some(out)
+}
+
+fn app_id_from_path(path: &Path) -> io::Result<AppId> {
+    let wide_path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut app: *mut FWP_BYTE_BLOB = null_mut();
+    // SAFETY: `wide_path` is NUL-terminated and `app` receives a blob that `AppId` frees.
+    check(unsafe { FwpmGetAppIdFromFileName0(wide_path.as_ptr(), &mut app) })?;
+    Ok(AppId(app))
 }
 
 fn add_filter(
@@ -138,9 +155,12 @@ fn add_filter(
     sublayer: GUID,
     spec: &FilterSpec,
     app: *mut FWP_BYTE_BLOB,
+    bypass_apps: &[Option<AppId>],
 ) -> io::Result<()> {
     let mut routers = FWP_BYTE_ARRAY16::default();
-    let mut conds = conditions(spec, app, &mut routers);
+    let Some(mut conds) = conditions(spec, app, bypass_apps, &mut routers) else {
+        return Ok(());
+    };
     let mut name = wide(spec.name);
     let mut filter = FWPM_FILTER0 {
         displayData: FWPM_DISPLAY_DATA0 {
@@ -201,18 +221,24 @@ pub fn install(strict: &StrictRoute) -> io::Result<Wfp> {
     // SAFETY: the engine is open and `layer` points at `name` for the duration of the call.
     check(unsafe { FwpmSubLayerAdd0(handle, &layer, null_mut()) })?;
 
-    let exe: Vec<u16> = std::env::current_exe()?
-        .as_os_str()
-        .encode_wide()
-        .chain(Some(0))
+    let app = app_id_from_path(&std::env::current_exe()?)?;
+    let bypass_apps: Vec<Option<AppId>> = strict
+        .bypass_executables
+        .iter()
+        .map(|path| match app_id_from_path(path) {
+            Ok(id) => Some(id),
+            Err(err) => {
+                tracing::warn!(
+                    "[TUN] strict-route skipping bypass executable {}: {err}",
+                    path.display()
+                );
+                None
+            }
+        })
         .collect();
-    let mut app: *mut FWP_BYTE_BLOB = null_mut();
-    // SAFETY: `exe` is NUL-terminated and `app` receives a blob that `AppId` frees.
-    check(unsafe { FwpmGetAppIdFromFileName0(exe.as_ptr(), &mut app) })?;
-    let app = AppId(app);
 
     for spec in strict.filters() {
-        add_filter(handle, sublayer, &spec, app.0)
+        add_filter(handle, sublayer, &spec, app.0, &bypass_apps)
             .map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", spec.name)))?;
     }
     Ok(wfp)

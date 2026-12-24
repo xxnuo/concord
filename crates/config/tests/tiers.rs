@@ -343,6 +343,19 @@ const SAMPLES: &[(&str, &str)] = &[
         "mesh.tailscale.routing-mark",
         "mesh: {tailscale: {enable: true, routing-mark: 6666}}",
     ),
+    ("lazycat", "lazycat: {enable: true}"),
+    ("lazycat.enable", "lazycat: {enable: true}"),
+    (
+        "lazycat.proxy-addr",
+        "lazycat: {proxy-addr: \"127.0.0.1:12345\"}",
+    ),
+    ("lazycat.username", "lazycat: {username: u}"),
+    ("lazycat.password", "lazycat: {password: p}"),
+    ("lazycat.domains", "lazycat: {domains: [\"heiyu.space\"]}"),
+    (
+        "lazycat.bypass-executable",
+        "lazycat: {bypass-executable: \"/usr/bin/lzc\"}",
+    ),
     ("profile.store-selected", "profile: {store-selected: false}"),
     ("profile.store-fake-ip", "profile: {store-fake-ip: true}"),
 ];

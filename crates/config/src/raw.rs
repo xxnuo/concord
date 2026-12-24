@@ -29,6 +29,7 @@ pub struct RawConfig {
     ntp: Map,
     /// As written, with no defaults: a network is joined only when its section is there.
     pub mesh: Map,
+    pub lazycat: Map,
     pub geox_url: Map,
     pub profile: Map,
     pub experimental: Map,
@@ -237,6 +238,7 @@ impl RawConfig {
             sniffer: keys::sniffer_defaults(),
             ntp: keys::ntp_defaults(),
             mesh: Map::new(),
+            lazycat: Map::new(),
             geox_url: keys::geox_defaults(),
             profile: keys::profile_defaults(),
             experimental: keys::experimental_defaults(),
@@ -347,6 +349,10 @@ impl RawConfig {
                 "mesh" => {
                     raw.mesh = expect_map(value, "mesh")?;
                     section_warnings(&mut raw.report, "mesh", &raw.mesh);
+                }
+                "lazycat" => {
+                    raw.lazycat = expect_map(value, "lazycat")?;
+                    section_warnings(&mut raw.report, "lazycat", &raw.lazycat);
                 }
                 name @ ("experimental" | "tls" | "mitm") => {
                     let user = expect_map(value, name)?;
@@ -471,6 +477,9 @@ impl RawConfig {
         if !self.mesh.is_empty() {
             out.insert("mesh".into(), Value::Object(self.mesh.clone()));
         }
+        if !self.lazycat.is_empty() {
+            out.insert("lazycat".into(), Value::Object(self.lazycat.clone()));
+        }
         for (key, value) in &self.extra {
             out.insert(key.clone(), value.clone());
         }
@@ -526,6 +535,9 @@ pub fn raw_to_yaml(raw: &RawConfig) -> String {
     }
     if !raw.mesh.is_empty() {
         yaml::write_entry(&mut out, "mesh", &Value::Object(raw.mesh.clone()));
+    }
+    if !raw.lazycat.is_empty() {
+        yaml::write_entry(&mut out, "lazycat", &Value::Object(raw.lazycat.clone()));
     }
     for (key, value) in &raw.extra {
         yaml::write_entry(&mut out, key, value);

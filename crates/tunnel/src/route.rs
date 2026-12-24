@@ -11,8 +11,8 @@ use concord_common::mesh::{
 use concord_common::query_trail::traced;
 use concord_common::scripts::RuleScriptRequest;
 use concord_common::{
-    Address, ConnStep, CoreError, FindProcessMode, Initiator, IpVersion, LookupIps, Network,
-    Outbound, OutboundKind, RouteState, TunnelMode, Underlay,
+    Address, ConnStep, CoreError, FindProcessMode, Host, InboundKind, Initiator, IpVersion,
+    LookupIps, Network, Outbound, OutboundKind, ProcessInfo, RouteState, TunnelMode, Underlay,
 };
 use concord_group::{Outbounds, Resolved, Touch};
 use concord_rules::{MatchCtx, RouteProgram, RuleRef, Run, Step};
@@ -20,6 +20,7 @@ use rand::seq::IndexedRandom;
 use tokio::time::timeout;
 
 use crate::flow::FlowState;
+use crate::lazycat::LazycatRuntime;
 use crate::runtime::{LiveOptions, Runtime};
 
 const DNS_TIMEOUT: Duration = Duration::from_secs(5);
@@ -96,6 +97,7 @@ pub(crate) struct Decision {
     pub smart: bool,
     pub rematched: bool,
     pub claim: Option<MeshClaim>,
+    pub lazycat_host: Option<Host>,
 }
 
 impl Decision {
@@ -162,6 +164,7 @@ impl Decision {
                 rule,
                 http_pending: false,
                 claim: None,
+                lazycat_host: None,
             }),
             Resolved::Rematch(leaf) => {
                 let info = leaf.info();
@@ -180,6 +183,7 @@ impl Decision {
                     smart: false,
                     rematched: false,
                     claim: None,
+                    lazycat_host: None,
                 })
             }
             Resolved::Rejected(reason) => Err(CoreError::Rejected(reason.to_string()).into()),
@@ -198,6 +202,7 @@ impl Decision {
         let open = self.smart
             || self.rematched
             || self.exit_group.is_some()
+            || self.lazycat_host.is_some()
             || matches!(self.leaf.underlay(), Underlay::Policy(_) | Underlay::Dialer)
             || runtime.usable_mesh(flow).is_some()
             || matches!(info.kind, OutboundKind::Tailscale | OutboundKind::EasyTier);
@@ -263,20 +268,22 @@ impl Decision {
     }
 }
 
+async fn lookup_owner(flow: &FlowState, runtime: &Runtime) -> Option<Arc<ProcessInfo>> {
+    let key = flow.owner_key();
+    if let Some(known) = runtime.owner_cache.get(&key, Instant::now()) {
+        return known;
+    }
+    let owner = runtime.platform.find_owner(&key).await.map(Arc::new);
+    runtime.owner_cache.put(key, owner.clone(), Instant::now());
+    owner
+}
+
 pub(crate) async fn lookup_process(flow: &mut FlowState, runtime: &Runtime) {
     if flow.process_looked_up {
         return;
     }
     flow.process_looked_up = true;
-    let key = flow.owner_key();
-    if let Some(known) = runtime.owner_cache.get(&key, Instant::now()) {
-        flow.process = known;
-        return;
-    }
-    flow.process = runtime.platform.find_owner(&key).await.map(Arc::new);
-    runtime
-        .owner_cache
-        .put(key, flow.process.clone(), Instant::now());
+    flow.process = lookup_owner(flow, runtime).await;
 }
 
 pub(crate) async fn route(
@@ -316,6 +323,10 @@ async fn decide(
         flow.ip_resolved = true;
     }
 
+    if let Some(decision) = decide_lazycat(flow, runtime, live, host_key, touch).await? {
+        return Ok(decision);
+    }
+
     match live.find_process_mode {
         FindProcessMode::Always => lookup_process(flow, runtime).await,
         FindProcessMode::Strict => {}
@@ -342,6 +353,123 @@ async fn decide(
     }
 
     match_rules(flow, runtime, touch, host_key).await
+}
+
+async fn decide_lazycat(
+    flow: &mut FlowState,
+    runtime: &Runtime,
+    live: &LiveOptions,
+    host_key: Option<&str>,
+    touch: Touch,
+) -> io::Result<Option<Decision>> {
+    let lazycat = runtime.lazycat();
+    if !lazycat.enabled {
+        return Ok(None);
+    }
+    if lazycat.bypass_executable.is_some() && flow.meta.inbound.kind != InboundKind::Inner {
+        let matched = if live.find_process_mode == FindProcessMode::Off {
+            let owner = if flow.process_looked_up {
+                flow.process.clone()
+            } else {
+                lookup_owner(flow, runtime).await
+            };
+            let hit = owner
+                .as_deref()
+                .is_some_and(|p| lazycat.matches_bypass_executable(&p.path));
+            if hit {
+                flow.process = owner;
+                flow.process_looked_up = true;
+            }
+            hit
+        } else {
+            lookup_process(flow, runtime).await;
+            flow.process
+                .as_deref()
+                .is_some_and(|p| lazycat.matches_bypass_executable(&p.path))
+        };
+        if matched {
+            return lazycat_direct(
+                &lazycat,
+                runtime,
+                flow,
+                host_key,
+                touch,
+                "bypass-executable",
+            )
+            .map(Some);
+        }
+    }
+    if lazycat.matches_proxy_addr(flow.dst_ip, flow.host.as_deref(), flow.port) {
+        return lazycat_direct(&lazycat, runtime, flow, host_key, touch, "proxy-addr").map(Some);
+    }
+    if let Some(host) = flow.rule_host()
+        && LazycatRuntime::is_control_domain(host)
+    {
+        return lazycat_direct(&lazycat, runtime, flow, host_key, touch, "control-domain")
+            .map(Some);
+    }
+    if flow.meta.network == Network::Tcp
+        && let Some(outbound) = lazycat.outbound.clone()
+        && let Some(host) = flow.rule_host().cloned()
+        && let Some(pattern) = lazycat.match_domain(&host)
+    {
+        let name = outbound.info().name.clone();
+        return Ok(Some(Decision {
+            target: name.to_string(),
+            leaf: outbound,
+            direct: false,
+            carried: OnceLock::new(),
+            chain: Box::new([name]),
+            provider_chain: Box::new([Arc::from("")]),
+            exit_group: None,
+            rule: Some(MatchedRule {
+                type_name: Arc::from("Lazycat"),
+                payload: Arc::from(pattern),
+                index: None,
+            }),
+            http_pending: false,
+            smart: false,
+            rematched: false,
+            claim: None,
+            lazycat_host: Some(host),
+        }));
+    }
+    Ok(None)
+}
+
+fn lazycat_direct(
+    lazycat: &LazycatRuntime,
+    runtime: &Runtime,
+    flow: &FlowState,
+    host_key: Option<&str>,
+    touch: Touch,
+    payload: &str,
+) -> io::Result<Decision> {
+    let rule = Some(MatchedRule {
+        type_name: Arc::from("Lazycat"),
+        payload: Arc::from(payload),
+        index: None,
+    });
+    if let Some(leaf) = lazycat.direct.clone() {
+        return Ok(Decision {
+            target: "DIRECT".to_string(),
+            leaf,
+            direct: true,
+            carried: OnceLock::new(),
+            chain: Box::new([Arc::from("DIRECT")]),
+            provider_chain: Box::new([Arc::from("")]),
+            exit_group: None,
+            rule,
+            http_pending: false,
+            smart: false,
+            rematched: false,
+            claim: None,
+            lazycat_host: None,
+        });
+    }
+    let mut decision = resolve_named(runtime, flow, host_key, touch, "DIRECT")?;
+    decision.rule = rule;
+    Ok(decision)
 }
 
 async fn route_mesh_name(host: &str, mesh: &dyn MeshClaims) -> io::Result<Option<Arc<str>>> {
@@ -745,5 +873,7 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod lazycat_tests;
 #[cfg(test)]
 mod refuse_tests;

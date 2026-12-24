@@ -69,6 +69,7 @@ pub fn plan_desktop(os: Os, options: &TunOptions, iface: &IfaceInfo) -> Plan {
                 inet4: !options.inet4_address.is_empty(),
                 inet6: !options.inet6_address.is_empty(),
                 block_dns: true,
+                bypass_executables: options.bypass_executables.clone(),
             }));
         }
     }
@@ -374,6 +375,7 @@ mod tests {
                 inet4: true,
                 inet6: false,
                 block_dns: true,
+                bypass_executables: Vec::new(),
             }))
         );
         assert!(

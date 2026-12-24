@@ -325,6 +325,8 @@ dto! {
         pub geox_url: BTreeMap<String, String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub options: Option<Options>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub lazycat: Option<LazycatPatch>,
     }
 
     pub struct ConfigValidateParams {
@@ -364,6 +366,25 @@ dto! {
     pub struct ClearEffectParams {
         pub profile_id: i64,
     }
+}
+
+#[derive(
+    Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+pub struct LazycatPatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enable: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy_addr: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domains: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bypass_executable: Option<String>,
 }
 
 /// Where `config.apply` takes its profile. Every source but `replay` takes an [`ApplySetup`]

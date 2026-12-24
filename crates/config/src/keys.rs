@@ -66,6 +66,7 @@ pub const SNIFFER: Tiers = tiers(SNIFFER_T0, SNIFFER_T1, SNIFFER_T2, &[]);
 pub const NTP: Tiers = tiers(NTP_KEYS, &[], &[], &[]);
 pub const MESH: Tiers = tiers(&[], &["tailscale"], &[], &[]);
 pub const MESH_TAILSCALE: Tiers = tiers(&[], MESH_TAILSCALE_KEYS, &[], &[]);
+pub const LAZYCAT: Tiers = tiers(&[], LAZYCAT_KEYS, &[], &[]);
 pub const GEOX: Tiers = tiers(GEOX_KEYS, &[], &[], GEOX_INERT);
 pub const PROFILE: Tiers = tiers(
     &["store-fake-ip", "store-selected"],
@@ -117,7 +118,7 @@ pub const GROUP_T0: &[&str] = &[
     "hash-key",
 ];
 
-pub const SECTIONS: [(&str, &Tiers); 10] = [
+pub const SECTIONS: [(&str, &Tiers); 11] = [
     ("", &TOP),
     ("dns", &DNS),
     ("dns.fallback-filter", &FALLBACK_FILTER_TIERS),
@@ -126,6 +127,7 @@ pub const SECTIONS: [(&str, &Tiers); 10] = [
     ("ntp", &NTP),
     ("mesh", &MESH),
     ("mesh.tailscale", &MESH_TAILSCALE),
+    ("lazycat", &LAZYCAT),
     ("geox-url", &GEOX),
     ("profile", &PROFILE),
 ];
@@ -172,6 +174,7 @@ pub const TOP_T1: &[&str] = &[
     "sub-rules",
     "ntp",
     "mesh",
+    "lazycat",
     "tls",
     "experimental",
     "external-controller",
@@ -333,6 +336,15 @@ pub const MESH_TAILSCALE_KEYS: &[&str] = &[
     "interface-name",
     "routing-mark",
     "inbound",
+];
+
+pub const LAZYCAT_KEYS: &[&str] = &[
+    "enable",
+    "proxy-addr",
+    "username",
+    "password",
+    "domains",
+    "bypass-executable",
 ];
 
 pub const NTP_KEYS: &[&str] = &[
@@ -576,6 +588,17 @@ pub fn mesh_tailscale_defaults() -> Map {
     }))
 }
 
+pub fn lazycat_defaults() -> Map {
+    into_map(json!({
+        "enable": false,
+        "proxy-addr": "",
+        "username": "",
+        "password": "",
+        "domains": [],
+        "bypass-executable": "",
+    }))
+}
+
 pub(crate) fn default_at<'a>(mut path: impl Iterator<Item = &'a str>) -> Option<Value> {
     let value = match path.next()? {
         "dns" => dns_defaults(),
@@ -593,6 +616,7 @@ pub(crate) fn default_at<'a>(mut path: impl Iterator<Item = &'a str>) -> Option<
             }
             mesh_tailscale_defaults()
         }
+        "lazycat" => lazycat_defaults(),
         key if path.next().is_none() => return general_defaults().remove(key),
         _ => return None,
     };

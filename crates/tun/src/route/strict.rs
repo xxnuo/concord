@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 /// What `strict-route` asks of the Windows firewall, as sing-tun builds it: the tunnel's own
 /// traffic and the core's are let through, IPv6 is shut when the tunnel has no IPv6 address,
 /// and port-53 traffic that is not the tunnel's is blocked so no other adapter leaks a query.
@@ -7,6 +9,7 @@ pub struct StrictRoute {
     pub inet4: bool,
     pub inet6: bool,
     pub block_dns: bool,
+    pub bypass_executables: Vec<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +28,7 @@ pub enum Verdict {
 pub enum Cond {
     /// The executable of this process.
     SelfProcess,
+    BypassProcess(usize),
     Interface(u32),
     RemotePort(u16),
     /// An ICMPv6 message of this type and code 0, to every router when asked.
@@ -84,6 +88,22 @@ impl StrictRoute {
             );
             spec.clear_action_right = true;
             specs.push(spec);
+        }
+        for index in 0..self.bypass_executables.len() {
+            for (name, layer) in [
+                ("bypass executable ipv4", Layer::V4),
+                ("bypass executable ipv6", Layer::V6),
+            ] {
+                let mut spec = filter(
+                    name,
+                    layer,
+                    SELF_WEIGHT,
+                    Verdict::Permit,
+                    vec![Cond::BypassProcess(index)],
+                );
+                spec.clear_action_right = true;
+                specs.push(spec);
+            }
         }
         if !self.inet6 {
             for (name, kind, to_all_routers) in [
@@ -170,6 +190,7 @@ mod tests {
             inet4: true,
             inet6: false,
             block_dns: false,
+            bypass_executables: Vec::new(),
         };
         assert_eq!(
             names(&strict),
@@ -201,6 +222,7 @@ mod tests {
             inet4: true,
             inet6: true,
             block_dns: true,
+            bypass_executables: Vec::new(),
         };
         let filters = strict.filters();
         assert!(filters.iter().all(|spec| spec.name != "block ipv6"));
@@ -228,10 +250,31 @@ mod tests {
             inet4: true,
             inet6: true,
             block_dns: true,
+            bypass_executables: Vec::new(),
         };
         for spec in strict.filters() {
             assert_eq!(spec.clear_action_right, spec.conds == [Cond::SelfProcess]);
         }
+    }
+
+    #[test]
+    fn bypass_executables_get_self_weight_permits_for_both_families() {
+        let strict = StrictRoute {
+            if_index: 1,
+            inet4: true,
+            inet6: false,
+            block_dns: true,
+            bypass_executables: vec![PathBuf::from("sidecar.exe")],
+        };
+        let bypass: Vec<_> = strict
+            .filters()
+            .into_iter()
+            .filter(|spec| spec.conds == [Cond::BypassProcess(0)])
+            .collect();
+        assert_eq!(bypass.len(), 2);
+        assert!(bypass.iter().all(|spec| {
+            spec.weight == SELF_WEIGHT && spec.verdict == Verdict::Permit && spec.clear_action_right
+        }));
     }
 
     #[test]
@@ -241,6 +284,7 @@ mod tests {
             inet4: true,
             inet6: false,
             block_dns: false,
+            bypass_executables: Vec::new(),
         };
         let to_routers: Vec<_> = strict
             .filters()

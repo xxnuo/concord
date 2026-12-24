@@ -3,9 +3,10 @@ use std::path::{Path, PathBuf};
 use concord_common::mesh::InboundPorts;
 use concord_common::{CoreOptions, Origin};
 use concord_engine::{
-    ControllerCors, ControllerPatch, Failure, GeneralPatch, IpCidr, Legacy, LifeTicket,
-    OnCommitted, Outcome, PeerAdmission, ProfileSource, SetupRequest, TunPatch as EngineTunPatch,
-    UpdateRequest, inbound_table, is_geox_key, ops,
+    ControllerCors, ControllerPatch, Failure, GeneralPatch, IpCidr,
+    LazycatPatch as EngineLazycatPatch, Legacy, LifeTicket, OnCommitted, Outcome, PeerAdmission,
+    ProfileSource, SetupRequest, TunPatch as EngineTunPatch, UpdateRequest, inbound_table,
+    is_geox_key, ops,
 };
 use concord_proto::ApiError;
 use concord_proto::types::*;
@@ -327,6 +328,16 @@ impl Control {
                 geo_auto_update: params.geo_auto_update,
                 geo_update_interval: params.geo_update_interval,
                 geox_url: params.geox_url,
+                lazycat: params.lazycat.map(|lc| {
+                    Box::new(EngineLazycatPatch {
+                        enable: lc.enable,
+                        proxy_addr: lc.proxy_addr,
+                        username: lc.username,
+                        password: lc.password,
+                        domains: lc.domains,
+                        bypass_executable: lc.bypass_executable,
+                    })
+                }),
             },
             host_credential: params.host_credential,
             options: params.options.map(core_options),

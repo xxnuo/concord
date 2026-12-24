@@ -2752,6 +2752,16 @@
               "type": "null"
             }
           ]
+        },
+        "lazycat": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LazycatPatch"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "description": "An absent field keeps the value in force."
@@ -2804,6 +2814,50 @@
         "error",
         "silent"
       ]
+    },
+    "LazycatPatch": {
+      "type": "object",
+      "properties": {
+        "enable": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "proxy-addr": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "username": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "password": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "domains": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "bypass-executable": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
     },
     "ChangeSeq": {
       "type": "object",

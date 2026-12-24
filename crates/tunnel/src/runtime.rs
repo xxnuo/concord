@@ -28,6 +28,7 @@ use tokio_util::sync::CancellationToken;
 use crate::dns_upstream::DnsUpstreams;
 use crate::flow::{FlowState, MeshUse};
 use crate::intercept::{ConnInterceptor, UpstreamDialer};
+use crate::lazycat::LazycatRuntime;
 use crate::route::route;
 use crate::sniff::Dispatcher;
 use crate::table::ConnTable;
@@ -54,6 +55,7 @@ pub struct Runtime {
     /// made while it was in force. What it dials for itself after another took over is still
     /// routed by these.
     live: ArcSwap<LiveOptions>,
+    lazycat: ArcSwap<LazycatRuntime>,
     pub(crate) owner_cache: OwnerCache,
     refuse_all: bool,
 }
@@ -70,6 +72,7 @@ pub struct Parts {
     pub upstreams: DnsUpstreams,
     /// The options that come into force with the config.
     pub live: LiveOptions,
+    pub lazycat: LazycatRuntime,
     /// Whether every flow but the core's own is refused.
     pub refuse_all: bool,
 }
@@ -95,9 +98,18 @@ impl Runtime {
             mesh,
             upstreams: parts.upstreams,
             live: ArcSwap::from_pointee(parts.live),
+            lazycat: ArcSwap::from_pointee(parts.lazycat),
             owner_cache: OwnerCache::default(),
             refuse_all: parts.refuse_all,
         }
+    }
+
+    pub fn lazycat(&self) -> arc_swap::Guard<Arc<LazycatRuntime>> {
+        self.lazycat.load()
+    }
+
+    pub fn set_lazycat(&self, lazycat: LazycatRuntime) {
+        self.lazycat.store(Arc::new(lazycat));
     }
 
     /// The core's own flows stay open: what the next config downloads goes through this one.
@@ -413,6 +425,12 @@ impl Tunnel {
     pub fn set_live(&self, live: LiveOptions) {
         if let Some(runtime) = &*self.inner.runtime.load() {
             runtime.live.store(Arc::new(live));
+        }
+    }
+
+    pub fn set_lazycat(&self, lazycat: LazycatRuntime) {
+        if let Some(runtime) = &*self.inner.runtime.load() {
+            runtime.set_lazycat(lazycat);
         }
     }
 
