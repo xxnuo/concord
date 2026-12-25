@@ -19,7 +19,7 @@ mod usage;
 use concord_common::intercept;
 
 pub use dns_upstream::DnsUpstreams;
-pub use lazycat::{LAZYCAT, LazycatDomain, LazycatRuntime};
+pub use lazycat::{LAZYCAT, LazycatDomain, LazycatRuntime, VIRTUAL_IPV6_CIDR};
 pub use runtime::Parts as RuntimeParts;
 pub use runtime::{LiveOptions, Runtime, Tunnel, TunnelStatus};
 pub use table::{ConnTable, Registration, Tracked};

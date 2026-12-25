@@ -410,31 +410,52 @@ async fn decide_lazycat(
     }
     if flow.meta.network == Network::Tcp
         && let Some(outbound) = lazycat.outbound.clone()
-        && let Some(host) = flow.rule_host().cloned()
-        && let Some(pattern) = lazycat.match_domain(&host)
     {
-        let name = outbound.info().name.clone();
-        return Ok(Some(Decision {
-            target: name.to_string(),
-            leaf: outbound,
-            direct: false,
-            carried: OnceLock::new(),
-            chain: Box::new([name]),
-            provider_chain: Box::new([Arc::from("")]),
-            exit_group: None,
-            rule: Some(MatchedRule {
-                type_name: Arc::from("Lazycat"),
-                payload: Arc::from(pattern),
-                index: None,
-            }),
-            http_pending: false,
-            smart: false,
-            rematched: false,
-            claim: None,
-            lazycat_host: Some(host),
-        }));
+        if let Some(host) = flow.rule_host().cloned()
+            && let Some(pattern) = lazycat.match_domain(&host)
+        {
+            return Ok(Some(lazycat_decision(outbound, pattern, Some(host))));
+        }
+        let virtual_ip_hit = flow.dst_ip.is_some_and(LazycatRuntime::is_virtual_ip)
+            || flow
+                .rule_host()
+                .is_some_and(|h| LazycatRuntime::is_virtual_ip_host(h));
+        if virtual_ip_hit {
+            return Ok(Some(lazycat_decision(
+                outbound,
+                crate::lazycat::VIRTUAL_IPV6_CIDR.to_string(),
+                None,
+            )));
+        }
     }
     Ok(None)
+}
+
+fn lazycat_decision(
+    outbound: Arc<dyn Outbound>,
+    payload: String,
+    lazycat_host: Option<Host>,
+) -> Decision {
+    let name = outbound.info().name.clone();
+    Decision {
+        target: name.to_string(),
+        leaf: outbound,
+        direct: false,
+        carried: OnceLock::new(),
+        chain: Box::new([name]),
+        provider_chain: Box::new([Arc::from("")]),
+        exit_group: None,
+        rule: Some(MatchedRule {
+            type_name: Arc::from("Lazycat"),
+            payload: Arc::from(payload),
+            index: None,
+        }),
+        http_pending: false,
+        smart: false,
+        rematched: false,
+        claim: None,
+        lazycat_host,
+    }
 }
 
 fn lazycat_direct(

@@ -299,3 +299,58 @@ async fn microserver_domains_use_hidden_outbound_and_preserve_domain_target() {
         .unwrap();
     assert_eq!(d.target, "GLOBAL");
 }
+
+#[tokio::test]
+async fn direct_virtual_ipv6_uses_hidden_lazycat_outbound_for_tcp_only() {
+    let internal_direct = StubOutbound::arc("DIRECT", OutboundKind::Direct, "internal");
+    let lazycat_out = StubOutbound::arc(LAZYCAT, OutboundKind::Http, "127.0.0.1:12345");
+    let live = LiveOptions {
+        mode: TunnelMode::Global,
+        find_process_mode: FindProcessMode::Off,
+    };
+    let runtime = runtime_with_owner(
+        None,
+        live,
+        LazycatRuntime {
+            enabled: true,
+            proxy_addr: Some("127.0.0.1:12345".parse().unwrap()),
+            domains: Vec::new(),
+            bypass_executable: None,
+            outbound: Some(lazycat_out),
+            direct: Some(internal_direct),
+        },
+        "",
+    );
+
+    let target_ip: IpAddr = "fc03:1136:38ca:62f9:5b27:512c:9963:0".parse().unwrap();
+    let mut tcp = tcp_flow(Address::Socket(SocketAddr::new(target_ip, 8080)));
+    let d = route(&mut tcp, &runtime, &live, Touch::No).await.unwrap();
+    assert_eq!(d.target, LAZYCAT);
+    assert_eq!(
+        d.rule.as_ref().map(|r| r.payload.as_ref()),
+        Some(crate::lazycat::VIRTUAL_IPV6_CIDR)
+    );
+    assert_eq!(
+        stream_target(&runtime, &mut tcp, &d),
+        Address::Socket(SocketAddr::new(target_ip, 8080))
+    );
+
+    let mut non_lzc_ip = tcp_flow(Address::Socket(SocketAddr::new(
+        "fc00::1".parse().unwrap(),
+        8080,
+    )));
+    let d = route(&mut non_lzc_ip, &runtime, &live, Touch::No)
+        .await
+        .unwrap();
+    assert_eq!(d.target, "GLOBAL");
+
+    let mut udp = FlowState::new(FlowMeta {
+        dscp: 0,
+        network: Network::Udp,
+        inbound: InboundInfo::new(InboundKind::Tun),
+        src: "[::1]:40000".parse().unwrap(),
+        dst: Address::Socket(SocketAddr::new(target_ip, 53)),
+    });
+    let d = route(&mut udp, &runtime, &live, Touch::No).await.unwrap();
+    assert_eq!(d.target, "GLOBAL");
+}

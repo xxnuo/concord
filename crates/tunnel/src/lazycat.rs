@@ -5,6 +5,7 @@ use concord_common::Outbound;
 use concord_common::addr::unmap;
 
 pub const LAZYCAT: &str = "LAZYCAT";
+pub const VIRTUAL_IPV6_CIDR: &str = "fc03:1136:3800::/40";
 
 const CONTROL_DOMAINS: [&str; 3] = ["lazycat.cloud", "lazycat.ai", "lazycatmicroserver.com"];
 
@@ -120,6 +121,28 @@ impl LazycatRuntime {
             .find(|rule| rule.matches(&normalized))
             .map(LazycatDomain::label)
     }
+
+    pub fn is_virtual_ip(ip: IpAddr) -> bool {
+        match unmap(ip) {
+            IpAddr::V6(v6) => {
+                let octets = v6.octets();
+                octets[0] == 0xfc
+                    && octets[1] == 0x03
+                    && octets[2] == 0x11
+                    && octets[3] == 0x36
+                    && octets[4] == 0x38
+            }
+            IpAddr::V4(_) => false,
+        }
+    }
+
+    pub fn is_virtual_ip_host(host: &str) -> bool {
+        let trimmed = host.trim().trim_start_matches('[').trim_end_matches(']');
+        trimmed
+            .parse::<IpAddr>()
+            .ok()
+            .is_some_and(Self::is_virtual_ip)
+    }
 }
 
 pub(crate) fn normalize_host(host: &str) -> String {
@@ -232,5 +255,34 @@ mod tests {
         assert!(!executable_matches("/usr/bin/Lzc", "/usr/bin/lzc", false));
         assert!(executable_matches("/usr/bin/lzc", "/usr/bin/lzc", false));
         assert!(!executable_matches("", "/usr/bin/lzc", false));
+    }
+
+    #[test]
+    fn virtual_ipv6_matches_only_fc03_1136_3800_slash_40() {
+        for matched in [
+            "fc03:1136:3800::1",
+            "fc03:1136:38ca:62f9:5b27:512c:9963:0",
+            "fc03:1136:38ff:ffff:ffff:ffff:ffff:ffff",
+        ] {
+            let ip: IpAddr = matched.parse().unwrap();
+            assert!(LazycatRuntime::is_virtual_ip(ip), "{matched}");
+            assert!(LazycatRuntime::is_virtual_ip_host(matched), "{matched}");
+            assert!(
+                LazycatRuntime::is_virtual_ip_host(&format!("[{matched}]")),
+                "{matched}"
+            );
+        }
+        for missed in [
+            "fc03:1136:37ff:ffff:ffff:ffff:ffff:ffff",
+            "fc03:1136:3900::1",
+            "fc00::1",
+            "fd00::1",
+            "192.168.1.1",
+            "::ffff:192.168.1.1",
+        ] {
+            let ip: IpAddr = missed.parse().unwrap();
+            assert!(!LazycatRuntime::is_virtual_ip(ip), "{missed}");
+            assert!(!LazycatRuntime::is_virtual_ip_host(missed), "{missed}");
+        }
     }
 }

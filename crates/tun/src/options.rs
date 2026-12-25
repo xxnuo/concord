@@ -173,6 +173,7 @@ pub struct TunOptions {
     /// Absolute path of `wintun.dll`; the default is the copy compiled into the core.
     pub wintun_path: Option<PathBuf>,
     pub bypass_executables: Vec<PathBuf>,
+    pub force_include_routes: Vec<Prefix>,
 }
 
 pub(crate) const UDP_TIMEOUT: Duration = Duration::from_secs(300);
@@ -223,6 +224,7 @@ impl Default for TunOptions {
             limits: StackLimits::default(),
             wintun_path: None,
             bypass_executables: Vec::new(),
+            force_include_routes: Vec::new(),
         }
     }
 }

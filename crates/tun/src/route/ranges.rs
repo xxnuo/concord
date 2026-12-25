@@ -170,12 +170,21 @@ pub(crate) fn auto_route_ranges(options: &TunOptions, os: Os) -> Vec<Prefix> {
         } else {
             Vec::new()
         };
-        let excludes: Vec<Prefix> = options
+        let mut excludes: Vec<Prefix> = options
             .route_exclude_address
             .iter()
             .filter(|prefix| prefix.is_ipv4() == v4)
             .copied()
             .collect();
+        let forced: Vec<Prefix> = options
+            .force_include_routes
+            .iter()
+            .filter(|prefix| prefix.is_ipv4() == v4)
+            .copied()
+            .collect();
+        if !excludes.is_empty() && !forced.is_empty() {
+            excludes = subtract(&excludes, &forced);
+        }
         if !excludes.is_empty() {
             ranges = subtract(&ranges, &excludes);
         }
@@ -361,6 +370,28 @@ mod tests {
             texts(&auto_route_ranges(&options, Os::MacOs)),
             ["8.8.0.0/16", "198.18.0.0/30"]
         );
+    }
+
+    #[test]
+    fn force_include_routes_carve_subnet_out_of_excluded_private_ipv6() {
+        let mut options = tun(true);
+        options.route_exclude_address = vec![p("fc00::/7")];
+        options.force_include_routes = vec![p("fc03:1136:3800::/40")];
+        for os in [Os::Linux, Os::MacOs, Os::Windows] {
+            let ranges = auto_route_ranges(&options, os);
+            assert!(
+                contains_all(
+                    &ranges,
+                    "fc03:1136:38ca:62f9:5b27:512c:9963:0".parse().unwrap()
+                ),
+                "{os:?}"
+            );
+            assert!(!contains_all(&ranges, "fc00::1".parse().unwrap()), "{os:?}");
+            assert!(
+                !contains_all(&ranges, "fc03:1136:3900::1".parse().unwrap()),
+                "{os:?}"
+            );
+        }
     }
 
     #[test]

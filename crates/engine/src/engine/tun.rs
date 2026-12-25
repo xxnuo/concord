@@ -33,6 +33,7 @@ pub(super) struct DesiredTun {
     ipv6: bool,
     redirect: Result<Option<Redirect>, Refusal>,
     bypass_executables: Vec<PathBuf>,
+    force_include_routes: Vec<Prefix>,
 }
 
 impl DesiredTun {
@@ -42,6 +43,7 @@ impl DesiredTun {
         ipv6: bool,
         redirect: Result<Option<Redirect>, Refusal>,
         bypass_executables: Vec<PathBuf>,
+        force_include_routes: Vec<Prefix>,
     ) -> Self {
         let mut config = tun.clone();
         config.auto_redirect = matches!(redirect, Ok(Some(_)));
@@ -58,6 +60,7 @@ impl DesiredTun {
             ipv6,
             redirect,
             bypass_executables,
+            force_include_routes,
         }
     }
 }
@@ -164,10 +167,25 @@ impl Engine {
     /// `listener.ReCreateTun`: a running device with the same settings is left alone,
     /// and a start that failed is tried again by the next call.
     pub(super) async fn reconcile_tun(&self, applied: &Applied) {
-        let ipv6 = applied.general.ipv6 && host_has_ipv6(&concord_platform::interface_addrs());
+        let ipv6 = (applied.general.ipv6 || applied.lazycat.enable)
+            && host_has_ipv6(&concord_platform::interface_addrs());
         let redirect = redirect::resolved(&applied.tun, applied.general.routing_mark);
         let bypass = crate::lazycat::bypass_executables(&applied.lazycat);
-        let desired = DesiredTun::of(&applied.tun, applied.tun_inet4, ipv6, redirect, bypass);
+        let forced: Vec<Prefix> = if applied.lazycat.enable {
+            Prefix::parse(concord_tunnel::VIRTUAL_IPV6_CIDR)
+                .into_iter()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let desired = DesiredTun::of(
+            &applied.tun,
+            applied.tun_inet4,
+            ipv6,
+            redirect,
+            bypass,
+            forced,
+        );
         let mut slot = self.tun.lock().await;
         let same = lock(&self.tun_config).as_ref() == Some(&desired);
         if same && slot.running() {
@@ -179,6 +197,7 @@ impl Engine {
         let options = TunOptions {
             auto_redirect: desired.redirect.clone().unwrap_or_default(),
             bypass_executables: desired.bypass_executables.clone(),
+            force_include_routes: desired.force_include_routes.clone(),
             ..options_of(
                 &desired.config,
                 desired.inet4,
@@ -346,7 +365,7 @@ mod tests {
     }
 
     fn target(tun: &TunConfig, redirect: Option<Redirect>) -> DesiredTun {
-        DesiredTun::of(tun, None, true, Ok(redirect), Vec::new())
+        DesiredTun::of(tun, None, true, Ok(redirect), Vec::new(), Vec::new())
     }
 
     fn redirecting() -> TunConfig {
@@ -401,16 +420,24 @@ mod tests {
     }
 
     #[test]
-    fn lazycat_only_changes_desired_tun_when_bypass_executable_toggles() {
+    fn lazycat_only_changes_desired_tun_when_enable_or_bypass_executable_changes() {
         use concord_config::lazycat::LazycatConfig;
 
         let desired_for = |lc: &LazycatConfig| {
+            let forced: Vec<Prefix> = if lc.enable {
+                Prefix::parse(concord_tunnel::VIRTUAL_IPV6_CIDR)
+                    .into_iter()
+                    .collect()
+            } else {
+                Vec::new()
+            };
             DesiredTun::of(
                 &TunConfig::default(),
                 None,
                 true,
                 Ok(None),
                 crate::lazycat::bypass_executables(lc),
+                forced,
             )
         };
         let off = LazycatConfig {
@@ -439,8 +466,8 @@ mod tests {
             bypass_executable: "/opt/lzc".into(),
             ..LazycatConfig::default()
         };
-        assert_eq!(desired_for(&off), desired_for(&on_no_bypass));
-        assert_ne!(desired_for(&off), desired_for(&on_other_domains));
+        assert_ne!(desired_for(&off), desired_for(&on_no_bypass));
+        assert_ne!(desired_for(&on_no_bypass), desired_for(&on_other_domains));
         assert_eq!(desired_for(&on_other_domains), desired_for(&on_same_bypass));
     }
 }
