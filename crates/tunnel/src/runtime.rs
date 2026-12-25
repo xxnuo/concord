@@ -84,6 +84,9 @@ impl Runtime {
 
     fn seated(parts: Parts, seated: &Weak<Runtime>) -> Runtime {
         parts.upstreams.seat(seated);
+        parts
+            .dns
+            .set_force_fake_ip(parts.lazycat.force_fake_ip_matcher());
         let mesh = parts.outbounds.env().mesh.clone();
         Runtime {
             program: parts.program,
@@ -109,7 +112,9 @@ impl Runtime {
     }
 
     pub fn set_lazycat(&self, lazycat: LazycatRuntime) {
+        let matcher = lazycat.force_fake_ip_matcher();
         self.lazycat.store(Arc::new(lazycat));
+        self.dns.set_force_fake_ip(matcher);
     }
 
     /// The core's own flows stay open: what the next config downloads goes through this one.

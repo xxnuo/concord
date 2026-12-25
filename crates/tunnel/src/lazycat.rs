@@ -112,14 +112,15 @@ impl LazycatRuntime {
     }
 
     pub fn match_domain(&self, host: &str) -> Option<String> {
-        let normalized = normalize_host(host);
-        if normalized.is_empty() {
-            return None;
-        }
-        self.domains
-            .iter()
-            .find(|rule| rule.matches(&normalized))
-            .map(LazycatDomain::label)
+        match_domains(&self.domains, host).map(LazycatDomain::label)
+    }
+
+    pub fn force_fake_ip_matcher(&self) -> Option<Arc<dyn concord_dns::DomainMatch>> {
+        (self.enabled && !self.domains.is_empty()).then(|| {
+            Arc::new(LazycatDomainMatcher {
+                domains: self.domains.clone(),
+            }) as Arc<dyn concord_dns::DomainMatch>
+        })
     }
 
     pub fn is_virtual_ip(ip: IpAddr) -> bool {
@@ -143,6 +144,24 @@ impl LazycatRuntime {
             .ok()
             .is_some_and(Self::is_virtual_ip)
     }
+}
+
+struct LazycatDomainMatcher {
+    domains: Vec<LazycatDomain>,
+}
+
+impl concord_dns::DomainMatch for LazycatDomainMatcher {
+    fn matches(&self, domain: &str) -> bool {
+        match_domains(&self.domains, domain).is_some()
+    }
+}
+
+fn match_domains<'a>(domains: &'a [LazycatDomain], host: &str) -> Option<&'a LazycatDomain> {
+    let normalized = normalize_host(host);
+    if normalized.is_empty() {
+        return None;
+    }
+    domains.iter().find(|rule| rule.matches(&normalized))
 }
 
 pub(crate) fn normalize_host(host: &str) -> String {
@@ -284,5 +303,37 @@ mod tests {
             assert!(!LazycatRuntime::is_virtual_ip(ip), "{missed}");
             assert!(!LazycatRuntime::is_virtual_ip_host(missed), "{missed}");
         }
+    }
+
+    #[test]
+    fn force_fake_ip_matcher_tracks_enabled_and_domain_semantics() {
+        let disabled = LazycatRuntime {
+            enabled: false,
+            domains: LazycatRuntime::compile_domains(&["*.heiyu.space".into()]),
+            ..LazycatRuntime::default()
+        };
+        assert!(disabled.force_fake_ip_matcher().is_none());
+
+        let empty = LazycatRuntime {
+            enabled: true,
+            domains: Vec::new(),
+            ..LazycatRuntime::default()
+        };
+        assert!(empty.force_fake_ip_matcher().is_none());
+
+        let active = LazycatRuntime {
+            enabled: true,
+            domains: LazycatRuntime::compile_domains(&[
+                "*.heiyu.space".into(),
+                "Box.Example.Test.".into(),
+            ]),
+            ..LazycatRuntime::default()
+        };
+        let matcher = active.force_fake_ip_matcher().unwrap();
+        assert!(matcher.matches("app.wl2.heiyu.space"));
+        assert!(matcher.matches("APP.WL2.HEIYU.SPACE."));
+        assert!(!matcher.matches("heiyu.space"));
+        assert!(matcher.matches("box.example.test"));
+        assert!(!matcher.matches("sub.box.example.test"));
     }
 }

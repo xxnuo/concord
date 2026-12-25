@@ -154,6 +154,10 @@ impl Resolver {
         }
     }
 
+    pub fn set_force_fake_ip(&self, matcher: Option<Arc<dyn crate::DomainMatch>>) {
+        self.enhancer.set_force_fake_ip(matcher);
+    }
+
     pub fn mode(&self) -> DnsMode {
         self.enhancer.mode
     }

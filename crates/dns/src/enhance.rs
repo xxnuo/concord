@@ -1,15 +1,16 @@
 use std::io;
 use std::net::IpAddr;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, RwLock};
 
 use concord_common::dial::DnsHop;
 use concord_common::query_trail::traced;
 use concord_common::scripts::DnsScriptAnswer;
-use concord_common::sync::lock;
+use concord_common::sync::{lock, read, write};
 use concord_common::{DnsMode, Host, Initiator};
 use hickory_proto::op::{Message, Query, ResponseCode};
 use hickory_proto::rr::RecordType;
 
+use crate::DomainMatch;
 use crate::dialer::{Cx, passing, through};
 use crate::engine::Resolver;
 use crate::fakeip::FakeIpPool;
@@ -18,7 +19,6 @@ use crate::lru::LruCache;
 use crate::matchers::Skipper;
 use crate::msg;
 use crate::resolver::Asked;
-use std::sync::Arc;
 
 const MAPPING_SIZE: usize = 4096;
 const FAKE_RECORD_TTL: u32 = 600;
@@ -34,6 +34,7 @@ pub(crate) struct Enhancer {
     pub pool4: Option<Arc<FakeIpPool>>,
     pub pool6: Option<Arc<FakeIpPool>>,
     pub skipper: Option<Skipper>,
+    pub force_fake_ip: RwLock<Option<Arc<dyn DomainMatch>>>,
     pub fake_ttl: u32,
     pub mapping: Option<Mutex<Mapping>>,
     pub use_hosts: bool,
@@ -47,11 +48,28 @@ impl Enhancer {
             pool4: None,
             pool6: None,
             skipper: None,
+            force_fake_ip: RwLock::new(None),
             fake_ttl: 1,
             mapping: None,
             use_hosts,
             ipv6,
         }
+    }
+
+    pub(crate) fn set_force_fake_ip(&self, matcher: Option<Arc<dyn DomainMatch>>) {
+        *write(&self.force_fake_ip) = matcher;
+    }
+
+    pub(crate) fn should_skip_fake_ip(&self, host: &str) -> bool {
+        if read(&self.force_fake_ip)
+            .as_ref()
+            .is_some_and(|matcher| matcher.matches(host))
+        {
+            return false;
+        }
+        self.skipper
+            .as_ref()
+            .is_some_and(|skipper| skipper.should_skip(host))
     }
 
     pub(crate) fn with_mapping(mut self) -> Self {
@@ -292,11 +310,7 @@ impl Resolver {
         let en = &self.enhancer;
         let mut strip_hints = false;
         if en.mode == DnsMode::FakeIp {
-            if en
-                .skipper
-                .as_ref()
-                .is_some_and(|skipper| skipper.should_skip(host))
-            {
+            if en.should_skip_fake_ip(host) {
                 strip_hints = matches!(
                     asked.query().query_type,
                     RecordType::HTTPS | RecordType::SVCB
