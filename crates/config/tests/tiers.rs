@@ -353,6 +353,10 @@ const SAMPLES: &[(&str, &str)] = &[
     ("lazycat.password", "lazycat: {password: p}"),
     ("lazycat.domains", "lazycat: {domains: [\"heiyu.space\"]}"),
     (
+        "lazycat.cidrs",
+        "lazycat: {cidrs: [\"fc03:1136:3800::/40\"]}",
+    ),
+    (
         "lazycat.bypass-executable",
         "lazycat: {bypass-executable: \"/usr/bin/lzc\"}",
     ),

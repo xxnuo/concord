@@ -335,6 +335,7 @@ impl Control {
                         username: lc.username,
                         password: lc.password,
                         domains: lc.domains,
+                        cidrs: lc.cidrs,
                         bypass_executable: lc.bypass_executable,
                     })
                 }),

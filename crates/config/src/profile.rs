@@ -501,7 +501,7 @@ fn resolve_groups(
     Ok((groups, refused))
 }
 
-fn note_ignored_sections(raw: &RawConfig, dns: &DnsConfig, report: &mut LoadReport) {
+fn note_ignored_sections(raw: &RawConfig, report: &mut LoadReport) {
     for key in [
         "certificate",
         "private-key",
@@ -521,16 +521,6 @@ fn note_ignored_sections(raw: &RawConfig, dns: &DnsConfig, report: &mut LoadRepo
             );
         }
     }
-    if dns.enable {
-        for key in dns.dhcp_keys() {
-            report.warn(
-                Cause::DhcpAsSystem,
-                key,
-                "a dhcp:// upstream is treated as system://: no DHCP client runs and its \
-                 servers are not bound to the interface",
-            );
-        }
-    }
 }
 
 pub fn load_raw(mut raw: RawConfig, options: &LoadOptions) -> Result<Profile> {
@@ -546,11 +536,19 @@ pub fn load_raw(mut raw: RawConfig, options: &LoadOptions) -> Result<Profile> {
     report.report_ignored("", &notes);
     let geo = GeoConfig::from_map(&raw.geox_url)?;
     let hosts = parse_hosts(&raw.hosts, &mut report)?;
-
-    note_ignored_sections(&raw, &dns, &mut report);
+    note_ignored_sections(&raw, &mut report);
+    if dns.enable {
+        for key in dns.dhcp_keys() {
+            report.warn(
+                Cause::DhcpAsSystem,
+                key,
+                "a dhcp:// upstream is treated as system://: no DHCP client runs and its \
+                 servers are not bound to the interface",
+            );
+        }
+    }
 
     let mesh = MeshConfig::read(&raw.mesh)?;
-    let lazycat = LazycatConfig::read(&raw.lazycat)?;
     let mut names = Names::initial(&mesh);
     let mut proxies: Vec<ProxyDef> = Vec::with_capacity(raw.proxies.len());
     let mut quarantined: Vec<Quarantined> = Vec::new();
@@ -662,7 +660,7 @@ pub fn load_raw(mut raw: RawConfig, options: &LoadOptions) -> Result<Profile> {
         geo,
         ntp,
         mesh,
-        lazycat,
+        lazycat: LazycatConfig::read(&raw.lazycat)?,
         proxies,
         quarantined_names: names.quarantined,
         quarantined,

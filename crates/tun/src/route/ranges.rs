@@ -373,28 +373,6 @@ mod tests {
     }
 
     #[test]
-    fn force_include_routes_carve_subnet_out_of_excluded_private_ipv6() {
-        let mut options = tun(true);
-        options.route_exclude_address = vec![p("fc00::/7")];
-        options.force_include_routes = vec![p("fc03:1136:3800::/40")];
-        for os in [Os::Linux, Os::MacOs, Os::Windows] {
-            let ranges = auto_route_ranges(&options, os);
-            assert!(
-                contains_all(
-                    &ranges,
-                    "fc03:1136:38ca:62f9:5b27:512c:9963:0".parse().unwrap()
-                ),
-                "{os:?}"
-            );
-            assert!(!contains_all(&ranges, "fc00::1".parse().unwrap()), "{os:?}");
-            assert!(
-                !contains_all(&ranges, "fc03:1136:3900::1".parse().unwrap()),
-                "{os:?}"
-            );
-        }
-    }
-
-    #[test]
     fn uid_excludes_alone_pass_through_merged() {
         let result = excluded_uids(&[], &ids(&[(5, 7), (8, 9), (100, 100)]));
         assert_eq!(result, ids(&[(5, 9), (100, 100)]));

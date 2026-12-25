@@ -344,6 +344,7 @@ pub const LAZYCAT_KEYS: &[&str] = &[
     "username",
     "password",
     "domains",
+    "cidrs",
     "bypass-executable",
 ];
 
@@ -595,6 +596,7 @@ pub fn lazycat_defaults() -> Map {
         "username": "",
         "password": "",
         "domains": [],
+        "cidrs": [],
         "bypass-executable": "",
     }))
 }

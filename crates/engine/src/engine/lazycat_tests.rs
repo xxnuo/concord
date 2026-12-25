@@ -9,7 +9,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
 
 use super::*;
-use crate::accepted::LazycatPatch;
+use crate::lazycat::LazycatPatch;
 
 struct NoEvents;
 
@@ -190,6 +190,7 @@ async fn apply_and_hot_patch_update_lazycat_without_reloading_runtime() {
                 lazycat: Some(Box::new(LazycatPatch {
                     proxy_addr: Some(format!("127.0.0.1:{proxy_port}")),
                     domains: Some(vec!["*.heiyu.space".into()]),
+                    cidrs: Some(vec!["10.10.0.0/16".into(), "192.168.1.5".into()]),
                     ..LazycatPatch::default()
                 })),
                 ..GeneralPatch::default()
@@ -212,6 +213,15 @@ async fn apply_and_hot_patch_update_lazycat_without_reloading_runtime() {
             lc.match_domain("box.heiyu.space"),
             Some("*.heiyu.space".into())
         );
+        assert_eq!(
+            lc.match_ip("10.10.2.3".parse().unwrap()),
+            Some("10.10.0.0/16".into())
+        );
+        assert_eq!(
+            lc.match_ip("192.168.1.5".parse().unwrap()),
+            Some("192.168.1.5/32".into())
+        );
+        assert_eq!(lc.match_ip("fc03:1136:3800::1".parse().unwrap()), None);
         assert_eq!(lc.bypass_executable.as_deref(), Some("/opt/lzc"));
     }
 
@@ -429,4 +439,84 @@ async fn lazycat_patch_updates_forced_fake_ip_in_place() {
 
     engine.shutdown().await;
     dns_server.abort();
+}
+
+#[test]
+fn lazycat_desired_tun_tracks_enable_bypass_cidrs_and_ipv6_need() {
+    use concord_config::lazycat::LazycatConfig;
+    use concord_config::tun::TunConfig;
+
+    let desired_for = |lc: &LazycatConfig, general_ipv6: bool| {
+        let forced = crate::lazycat::forced_routes(lc);
+        let ipv6 = general_ipv6 || crate::lazycat::needs_ipv6(&forced);
+        super::tun::DesiredTun::of(
+            &TunConfig::default(),
+            None,
+            ipv6,
+            Ok(None),
+            crate::lazycat::bypass_executables(lc),
+            forced,
+        )
+    };
+    let off = LazycatConfig {
+        enable: false,
+        bypass_executable: "/opt/lzc".into(),
+        ..LazycatConfig::default()
+    };
+    let on_default_v6 = LazycatConfig {
+        enable: true,
+        proxy_addr: "127.0.0.1:12345".into(),
+        domains: vec!["heiyu.space".into()],
+        ..LazycatConfig::default()
+    };
+    let on_v4_only = LazycatConfig {
+        enable: true,
+        cidrs: vec!["10.10.0.0/16".into(), "192.168.1.5".into()],
+        ..LazycatConfig::default()
+    };
+    let on_other_domains = LazycatConfig {
+        enable: true,
+        proxy_addr: "127.0.0.1:54321".into(),
+        username: "u".into(),
+        password: "p".into(),
+        domains: vec!["*.heiyu.space".into()],
+        cidrs: vec!["10.10.0.0/16".into(), "192.168.1.5".into()],
+        bypass_executable: "/opt/lzc".into(),
+    };
+    let on_same_tun_fields = LazycatConfig {
+        enable: true,
+        proxy_addr: "127.0.0.1:11111".into(),
+        domains: vec!["a.heiyu.space".into()],
+        cidrs: vec!["10.10.0.0/16".into(), "192.168.1.5".into()],
+        bypass_executable: "/opt/lzc".into(),
+        ..LazycatConfig::default()
+    };
+    let on_changed_cidrs = LazycatConfig {
+        cidrs: vec!["10.20.0.0/16".into()],
+        ..on_same_tun_fields.clone()
+    };
+
+    assert!(crate::lazycat::needs_ipv6(&crate::lazycat::forced_routes(
+        &on_default_v6
+    )));
+    assert!(!crate::lazycat::needs_ipv6(&crate::lazycat::forced_routes(
+        &on_v4_only
+    )));
+    assert_ne!(desired_for(&off, false), desired_for(&on_default_v6, false));
+    assert_ne!(
+        desired_for(&on_default_v6, false),
+        desired_for(&on_v4_only, false)
+    );
+    assert_ne!(
+        desired_for(&on_v4_only, true),
+        desired_for(&on_other_domains, true)
+    );
+    assert_eq!(
+        desired_for(&on_other_domains, true),
+        desired_for(&on_same_tun_fields, true)
+    );
+    assert_ne!(
+        desired_for(&on_same_tun_fields, true),
+        desired_for(&on_changed_cidrs, true)
+    );
 }

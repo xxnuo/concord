@@ -146,6 +146,7 @@ async fn bypass_executable_works_with_find_process_off_and_global_mode() {
             enabled: true,
             proxy_addr: Some("127.0.0.1:12345".parse().unwrap()),
             domains: LazycatRuntime::compile_domains(&["*.heiyu.space".into()]),
+            cidrs: LazycatRuntime::compile_cidrs(&[]),
             bypass_executable: Some("/opt/lazycat/lzc-client".into()),
             outbound: Some(lazycat_out.clone()),
             direct: Some(internal_direct),
@@ -177,6 +178,7 @@ async fn non_bypass_process_does_not_leak_process_info_when_find_process_off() {
             enabled: true,
             proxy_addr: Some("127.0.0.1:12345".parse().unwrap()),
             domains: LazycatRuntime::compile_domains(&["*.heiyu.space".into()]),
+            cidrs: LazycatRuntime::compile_cidrs(&[]),
             bypass_executable: Some("/opt/lazycat/lzc-client".into()),
             outbound: Some(StubOutbound::arc(
                 LAZYCAT,
@@ -216,6 +218,7 @@ async fn proxy_addr_and_control_domains_bypass_global_mode() {
                 "heiyu.space".into(),
                 "*.heiyu.space".into(),
             ]),
+            cidrs: LazycatRuntime::compile_cidrs(&[]),
             bypass_executable: None,
             outbound: Some(lazycat_out),
             direct: Some(internal_direct),
@@ -261,6 +264,7 @@ async fn microserver_domains_use_hidden_outbound_and_preserve_domain_target() {
                 "heiyu.space".into(),
                 "*.heiyu.space".into(),
             ]),
+            cidrs: LazycatRuntime::compile_cidrs(&[]),
             bypass_executable: None,
             outbound: Some(lazycat_out),
             direct: Some(internal_direct),
@@ -315,6 +319,7 @@ async fn direct_virtual_ipv6_uses_hidden_lazycat_outbound_for_tcp_only() {
             enabled: true,
             proxy_addr: Some("127.0.0.1:12345".parse().unwrap()),
             domains: Vec::new(),
+            cidrs: LazycatRuntime::compile_cidrs(&[]),
             bypass_executable: None,
             outbound: Some(lazycat_out),
             direct: Some(internal_direct),
@@ -350,6 +355,67 @@ async fn direct_virtual_ipv6_uses_hidden_lazycat_outbound_for_tcp_only() {
         inbound: InboundInfo::new(InboundKind::Tun),
         src: "[::1]:40000".parse().unwrap(),
         dst: Address::Socket(SocketAddr::new(target_ip, 53)),
+    });
+    let d = route(&mut udp, &runtime, &live, Touch::No).await.unwrap();
+    assert_eq!(d.target, "GLOBAL");
+}
+
+#[tokio::test]
+async fn configured_ipv4_and_ipv6_cidrs_route_tcp_to_lazycat() {
+    let internal_direct = StubOutbound::arc("DIRECT", OutboundKind::Direct, "internal");
+    let lazycat_out = StubOutbound::arc(LAZYCAT, OutboundKind::Http, "127.0.0.1:12345");
+    let live = LiveOptions {
+        mode: TunnelMode::Global,
+        find_process_mode: FindProcessMode::Off,
+    };
+    let runtime = runtime_with_owner(
+        None,
+        live,
+        LazycatRuntime {
+            enabled: true,
+            proxy_addr: Some("127.0.0.1:12345".parse().unwrap()),
+            domains: Vec::new(),
+            cidrs: LazycatRuntime::compile_cidrs(&[
+                "10.10.0.0/16".into(),
+                "192.168.1.5".into(),
+                "fd12:3456::/32".into(),
+            ]),
+            bypass_executable: None,
+            outbound: Some(lazycat_out),
+            direct: Some(internal_direct),
+        },
+        "",
+    );
+
+    for (ip, expected) in [
+        ("10.10.42.7", "10.10.0.0/16"),
+        ("::ffff:10.10.42.8", "10.10.0.0/16"),
+        ("192.168.1.5", "192.168.1.5/32"),
+        ("fd12:3456::1", "fd12:3456::/32"),
+    ] {
+        let addr = SocketAddr::new(ip.parse().unwrap(), 8080);
+        let mut flow = tcp_flow(Address::Socket(addr));
+        let d = route(&mut flow, &runtime, &live, Touch::No).await.unwrap();
+        assert_eq!(d.target, LAZYCAT, "{ip}");
+        assert_eq!(
+            d.rule.as_ref().map(|r| r.payload.as_ref()),
+            Some(expected),
+            "{ip}"
+        );
+    }
+
+    for ip in ["10.11.0.1", "192.168.1.6", "fc03:1136:3800::1"] {
+        let mut flow = tcp_flow(Address::Socket(SocketAddr::new(ip.parse().unwrap(), 8080)));
+        let d = route(&mut flow, &runtime, &live, Touch::No).await.unwrap();
+        assert_eq!(d.target, "GLOBAL", "{ip}");
+    }
+
+    let mut udp = FlowState::new(FlowMeta {
+        dscp: 0,
+        network: Network::Udp,
+        inbound: InboundInfo::new(InboundKind::Tun),
+        src: "10.0.0.1:40000".parse().unwrap(),
+        dst: Address::Socket("10.10.42.7:53".parse().unwrap()),
     });
     let d = route(&mut udp, &runtime, &live, Touch::No).await.unwrap();
     assert_eq!(d.target, "GLOBAL");

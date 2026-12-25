@@ -37,7 +37,7 @@ pub(super) struct DesiredTun {
 }
 
 impl DesiredTun {
-    fn of(
+    pub(super) fn of(
         tun: &TunConfig,
         inet4: Option<Prefix>,
         ipv6: bool,
@@ -167,17 +167,11 @@ impl Engine {
     /// `listener.ReCreateTun`: a running device with the same settings is left alone,
     /// and a start that failed is tried again by the next call.
     pub(super) async fn reconcile_tun(&self, applied: &Applied) {
-        let ipv6 = (applied.general.ipv6 || applied.lazycat.enable)
+        let forced = crate::lazycat::forced_routes(&applied.lazycat);
+        let ipv6 = (applied.general.ipv6 || crate::lazycat::needs_ipv6(&forced))
             && host_has_ipv6(&concord_platform::interface_addrs());
         let redirect = redirect::resolved(&applied.tun, applied.general.routing_mark);
         let bypass = crate::lazycat::bypass_executables(&applied.lazycat);
-        let forced: Vec<Prefix> = if applied.lazycat.enable {
-            Prefix::parse(concord_tunnel::VIRTUAL_IPV6_CIDR)
-                .into_iter()
-                .collect()
-        } else {
-            Vec::new()
-        };
         let desired = DesiredTun::of(
             &applied.tun,
             applied.tun_inet4,
@@ -417,57 +411,5 @@ mod tests {
         }
         SETS[0](&mut tun);
         assert_ne!(target(&tun, defaults), running);
-    }
-
-    #[test]
-    fn lazycat_only_changes_desired_tun_when_enable_or_bypass_executable_changes() {
-        use concord_config::lazycat::LazycatConfig;
-
-        let desired_for = |lc: &LazycatConfig| {
-            let forced: Vec<Prefix> = if lc.enable {
-                Prefix::parse(concord_tunnel::VIRTUAL_IPV6_CIDR)
-                    .into_iter()
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            DesiredTun::of(
-                &TunConfig::default(),
-                None,
-                true,
-                Ok(None),
-                crate::lazycat::bypass_executables(lc),
-                forced,
-            )
-        };
-        let off = LazycatConfig {
-            enable: false,
-            bypass_executable: "/opt/lzc".into(),
-            ..LazycatConfig::default()
-        };
-        let on_no_bypass = LazycatConfig {
-            enable: true,
-            proxy_addr: "127.0.0.1:12345".into(),
-            domains: vec!["heiyu.space".into()],
-            ..LazycatConfig::default()
-        };
-        let on_other_domains = LazycatConfig {
-            enable: true,
-            proxy_addr: "127.0.0.1:54321".into(),
-            username: "u".into(),
-            password: "p".into(),
-            domains: vec!["*.heiyu.space".into()],
-            bypass_executable: "/opt/lzc".into(),
-        };
-        let on_same_bypass = LazycatConfig {
-            enable: true,
-            proxy_addr: "127.0.0.1:11111".into(),
-            domains: vec!["a.heiyu.space".into()],
-            bypass_executable: "/opt/lzc".into(),
-            ..LazycatConfig::default()
-        };
-        assert_ne!(desired_for(&off), desired_for(&on_no_bypass));
-        assert_ne!(desired_for(&on_no_bypass), desired_for(&on_other_domains));
-        assert_eq!(desired_for(&on_other_domains), desired_for(&on_same_bypass));
     }
 }

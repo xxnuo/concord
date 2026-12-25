@@ -76,7 +76,8 @@ use tun::TunSlot;
 mod update;
 mod views;
 
-pub use crate::accepted::{ControllerPatch, GeneralPatch, LazycatPatch, SavedController, TunPatch};
+pub use crate::accepted::{ControllerPatch, GeneralPatch, SavedController, TunPatch};
+pub use crate::lazycat::LazycatPatch;
 pub use peer_ports::PeerAdmission;
 pub use providers::ListedProxyProvider;
 pub use update::is_geox_key;

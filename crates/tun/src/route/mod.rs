@@ -10,6 +10,8 @@ mod desktop;
 #[cfg(windows)]
 #[allow(unsafe_code, reason = "IP Helper is a C API")]
 mod ip_helper;
+#[cfg(test)]
+mod lazycat_tests;
 mod linux;
 mod ranges;
 mod strict;

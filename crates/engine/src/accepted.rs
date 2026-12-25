@@ -149,24 +149,7 @@ pub struct GeneralPatch {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub geox_url: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lazycat: Option<Box<LazycatPatch>>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct LazycatPatch {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub enable: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub proxy_addr: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub username: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub password: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub domains: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bypass_executable: Option<String>,
+    pub lazycat: Option<Box<crate::lazycat::LazycatPatch>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -251,17 +234,7 @@ impl GeneralPatch {
                 .iter()
                 .map(|(kind, link)| (kind.clone(), link.clone())),
         );
-        if let Some(later) = lazycat {
-            let current = self
-                .lazycat
-                .get_or_insert_with(|| Box::new(LazycatPatch::default()));
-            take(&mut current.enable, &later.enable);
-            take(&mut current.proxy_addr, &later.proxy_addr);
-            take(&mut current.username, &later.username);
-            take(&mut current.password, &later.password);
-            take(&mut current.domains, &later.domains);
-            take(&mut current.bypass_executable, &later.bypass_executable);
-        }
+        crate::lazycat::merge_patch(&mut self.lazycat, lazycat.as_deref());
     }
 }
 

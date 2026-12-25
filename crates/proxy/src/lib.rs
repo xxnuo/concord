@@ -16,6 +16,7 @@ mod http;
 mod hysteria;
 mod hysteria2;
 mod lazy;
+mod lazycat;
 mod link;
 mod masque;
 mod mieru;
@@ -51,4 +52,4 @@ mod testing;
 
 pub use build::build_outbound;
 pub use ctx::{BuildCtx, BuildError, Clock};
-pub use http::build_plain_http;
+pub use lazycat::build_plain_http;

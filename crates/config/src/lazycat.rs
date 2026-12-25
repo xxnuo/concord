@@ -9,6 +9,7 @@ pub struct LazycatConfig {
     pub username: String,
     pub password: String,
     pub domains: Vec<String>,
+    pub cidrs: Vec<String>,
     pub bypass_executable: String,
 }
 
@@ -21,6 +22,7 @@ impl LazycatConfig {
             username: f.string("username")?,
             password: f.string("password")?,
             domains: f.strings("domains")?,
+            cidrs: f.strings("cidrs")?,
             bypass_executable: f.string("bypass-executable")?.trim().to_string(),
         })
     }
@@ -49,6 +51,7 @@ mod tests {
             "username": "u",
             "password": "p",
             "domains": ["heiyu.space", "*.heiyu.space"],
+            "cidrs": ["10.10.0.0/16", "192.168.1.5", "fc03:1136:3800::/40"],
             "bypass-executable": " /usr/bin/lzc-client ",
         }))
         .unwrap();
@@ -57,6 +60,10 @@ mod tests {
         assert_eq!(cfg.username, "u");
         assert_eq!(cfg.password, "p");
         assert_eq!(cfg.domains, ["heiyu.space", "*.heiyu.space"]);
+        assert_eq!(
+            cfg.cidrs,
+            ["10.10.0.0/16", "192.168.1.5", "fc03:1136:3800::/40"]
+        );
         assert_eq!(cfg.bypass_executable, "/usr/bin/lzc-client");
     }
 
@@ -66,6 +73,7 @@ mod tests {
             json!({"enable": "maybe"}),
             json!({"proxy-addr": {"a": 1}}),
             json!({"domains": [{"a": 1}]}),
+            json!({"cidrs": [{"a": 1}]}),
             json!({"bypass-executable": []}),
         ] {
             assert!(read(bad.clone()).is_err(), "{bad}");

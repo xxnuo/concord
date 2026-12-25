@@ -258,26 +258,6 @@ mod tests {
     }
 
     #[test]
-    fn bypass_executables_get_self_weight_permits_for_both_families() {
-        let strict = StrictRoute {
-            if_index: 1,
-            inet4: true,
-            inet6: false,
-            block_dns: true,
-            bypass_executables: vec![PathBuf::from("sidecar.exe")],
-        };
-        let bypass: Vec<_> = strict
-            .filters()
-            .into_iter()
-            .filter(|spec| spec.conds == [Cond::BypassProcess(0)])
-            .collect();
-        assert_eq!(bypass.len(), 2);
-        assert!(bypass.iter().all(|spec| {
-            spec.weight == SELF_WEIGHT && spec.verdict == Verdict::Permit && spec.clear_action_right
-        }));
-    }
-
-    #[test]
     fn only_router_solicitation_is_addressed_to_all_routers() {
         let strict = StrictRoute {
             if_index: 1,

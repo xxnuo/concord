@@ -432,6 +432,7 @@
       "username",
       "password",
       "domains",
+      "cidrs",
       "bypass-executable"
     ],
     "t2": [],
@@ -442,6 +443,7 @@
       "username": "",
       "password": "",
       "domains": [],
+      "cidrs": [],
       "bypass-executable": ""
     }
   },

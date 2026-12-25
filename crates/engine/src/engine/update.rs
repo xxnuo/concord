@@ -354,9 +354,7 @@ impl Engine {
     ) -> Result<u64, Failure> {
         let applied = state.as_mut().expect("checked before the hand-over");
         let (mut general, mut tun) = (applied.general.clone(), applied.tun.clone());
-        let mut lazycat = applied.lazycat.clone();
         assign(&mut general, &mut tun, &request.general);
-        crate::lazycat::assign(&mut lazycat, request.general.lazycat.as_deref());
         let mut patch = applied.patch.clone();
         patch.merge(&request.general);
         let saved = self.save_update(applied, (&general, &patch), &request);
@@ -375,18 +373,13 @@ impl Engine {
         }
         let before = self.settings(applied);
         let (mode, ipv6) = (applied.general.mode, applied.general.ipv6);
-        let lazycat_changed = lazycat != applied.lazycat;
         let tun_on = request.general.tun.as_ref().is_some_and(|tun| tun.enable);
-        (applied.general, applied.tun, applied.lazycat, applied.patch) =
-            (general, tun, lazycat, patch);
-        if lazycat_changed {
-            let next = crate::lazycat::build_runtime(
-                &applied.lazycat,
-                self.shared.loopback.clone(),
-                &self.shared.proxy_tasks.tasks(),
-            );
-            self.shared.tunnel.set_lazycat(next);
-        }
+        (applied.general, applied.tun, applied.patch) = (general, tun, patch);
+        let lazycat_changed = crate::lazycat::reconcile(
+            &self.shared,
+            &mut applied.lazycat,
+            request.general.lazycat.as_deref(),
+        );
         let general = &applied.general;
         let mut live = self.shared.tunnel.live();
         if request.general.find_process_mode.is_some() {

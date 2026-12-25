@@ -1,8 +1,16 @@
+use std::io;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
-use concord_common::Outbound;
 use concord_common::addr::unmap;
+use concord_common::cidr::IpCidr;
+use concord_common::{FindProcessMode, Host, InboundKind, Network, Outbound, ProcessInfo};
+use concord_group::Touch;
+
+use crate::flow::FlowState;
+use crate::route::{Decision, MatchedRule, lookup_process, resolve_named};
+use crate::runtime::{LiveOptions, Runtime};
 
 pub const LAZYCAT: &str = "LAZYCAT";
 pub const VIRTUAL_IPV6_CIDR: &str = "fc03:1136:3800::/40";
@@ -57,11 +65,52 @@ impl LazycatDomain {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LazycatCidr {
+    cidr: IpCidr,
+}
+
+impl LazycatCidr {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let cidr = if let Some((addr, bits)) = trimmed.split_once('/') {
+            let addr = strip_brackets(addr.trim());
+            let bits = bits.trim();
+            IpCidr::parse(&format!("{addr}/{bits}"))?
+        } else {
+            let ip = unmap(strip_brackets(trimmed).parse::<IpAddr>().ok()?);
+            let prefix = if ip.is_ipv4() { 32 } else { 128 };
+            IpCidr { addr: ip, prefix }
+        };
+        Some(LazycatCidr { cidr })
+    }
+
+    pub fn addr(&self) -> IpAddr {
+        self.cidr.addr
+    }
+
+    pub fn prefix(&self) -> u8 {
+        self.cidr.prefix
+    }
+
+    pub fn matches(&self, ip: IpAddr) -> bool {
+        self.cidr.contains(unmap(ip))
+    }
+
+    pub fn label(&self) -> String {
+        self.cidr.to_string()
+    }
+}
+
 #[derive(Default)]
 pub struct LazycatRuntime {
     pub enabled: bool,
     pub proxy_addr: Option<SocketAddr>,
     pub domains: Vec<LazycatDomain>,
+    pub cidrs: Vec<LazycatCidr>,
     pub bypass_executable: Option<String>,
     pub outbound: Option<Arc<dyn Outbound>>,
     pub direct: Option<Arc<dyn Outbound>>,
@@ -72,6 +121,16 @@ impl LazycatRuntime {
         domains
             .iter()
             .filter_map(|raw| LazycatDomain::parse(raw))
+            .collect()
+    }
+
+    pub fn compile_cidrs(cidrs: &[String]) -> Vec<LazycatCidr> {
+        if cidrs.is_empty() {
+            return LazycatCidr::parse(VIRTUAL_IPV6_CIDR).into_iter().collect();
+        }
+        cidrs
+            .iter()
+            .filter_map(|raw| LazycatCidr::parse(raw))
             .collect()
     }
 
@@ -115,6 +174,21 @@ impl LazycatRuntime {
         match_domains(&self.domains, host).map(LazycatDomain::label)
     }
 
+    pub fn match_ip(&self, ip: IpAddr) -> Option<String> {
+        let ip = unmap(ip);
+        self.cidrs
+            .iter()
+            .find(|cidr| cidr.matches(ip))
+            .map(LazycatCidr::label)
+    }
+
+    pub fn match_ip_host(&self, host: &str) -> Option<String> {
+        strip_brackets(host.trim())
+            .parse::<IpAddr>()
+            .ok()
+            .and_then(|ip| self.match_ip(ip))
+    }
+
     pub fn force_fake_ip_matcher(&self) -> Option<Arc<dyn concord_dns::DomainMatch>> {
         (self.enabled && !self.domains.is_empty()).then(|| {
             Arc::new(LazycatDomainMatcher {
@@ -138,12 +212,161 @@ impl LazycatRuntime {
     }
 
     pub fn is_virtual_ip_host(host: &str) -> bool {
-        let trimmed = host.trim().trim_start_matches('[').trim_end_matches(']');
-        trimmed
+        strip_brackets(host.trim())
             .parse::<IpAddr>()
             .ok()
             .is_some_and(Self::is_virtual_ip)
     }
+}
+
+async fn lookup_owner(flow: &FlowState, runtime: &Runtime) -> Option<Arc<ProcessInfo>> {
+    let key = flow.owner_key();
+    if let Some(known) = runtime.owner_cache.get(&key, Instant::now()) {
+        return known;
+    }
+    let owner = runtime.platform.find_owner(&key).await.map(Arc::new);
+    runtime.owner_cache.put(key, owner.clone(), Instant::now());
+    owner
+}
+
+pub(crate) async fn decide(
+    flow: &mut FlowState,
+    runtime: &Runtime,
+    live: &LiveOptions,
+    host_key: Option<&str>,
+    touch: Touch,
+) -> io::Result<Option<Decision>> {
+    let lazycat = runtime.lazycat();
+    if !lazycat.enabled {
+        return Ok(None);
+    }
+    if lazycat.bypass_executable.is_some() && flow.meta.inbound.kind != InboundKind::Inner {
+        let matched = if live.find_process_mode == FindProcessMode::Off {
+            let owner = if flow.process_looked_up {
+                flow.process.clone()
+            } else {
+                lookup_owner(flow, runtime).await
+            };
+            let hit = owner
+                .as_deref()
+                .is_some_and(|p| lazycat.matches_bypass_executable(&p.path));
+            if hit {
+                flow.process = owner;
+                flow.process_looked_up = true;
+            }
+            hit
+        } else {
+            lookup_process(flow, runtime).await;
+            flow.process
+                .as_deref()
+                .is_some_and(|p| lazycat.matches_bypass_executable(&p.path))
+        };
+        if matched {
+            return lazycat_direct(
+                &lazycat,
+                runtime,
+                flow,
+                host_key,
+                touch,
+                "bypass-executable",
+            )
+            .map(Some);
+        }
+    }
+    if lazycat.matches_proxy_addr(flow.dst_ip, flow.host.as_deref(), flow.port) {
+        return lazycat_direct(&lazycat, runtime, flow, host_key, touch, "proxy-addr").map(Some);
+    }
+    if let Some(host) = flow.rule_host()
+        && LazycatRuntime::is_control_domain(host)
+    {
+        return lazycat_direct(&lazycat, runtime, flow, host_key, touch, "control-domain")
+            .map(Some);
+    }
+    if flow.meta.network == Network::Tcp
+        && let Some(outbound) = lazycat.outbound.clone()
+    {
+        if let Some(host) = flow.rule_host().cloned()
+            && let Some(pattern) = lazycat.match_domain(&host)
+        {
+            return Ok(Some(lazycat_decision(outbound, pattern, Some(host))));
+        }
+        let cidr_hit = flow
+            .dst_ip
+            .and_then(|ip| lazycat.match_ip(ip))
+            .or_else(|| flow.rule_host().and_then(|h| lazycat.match_ip_host(h)));
+        if let Some(payload) = cidr_hit {
+            return Ok(Some(lazycat_decision(outbound, payload, None)));
+        }
+    }
+    Ok(None)
+}
+
+fn lazycat_decision(
+    outbound: Arc<dyn Outbound>,
+    payload: String,
+    lazycat_host: Option<Host>,
+) -> Decision {
+    let name = outbound.info().name.clone();
+    Decision {
+        target: name.to_string(),
+        leaf: outbound,
+        direct: false,
+        carried: OnceLock::new(),
+        chain: Box::new([name]),
+        provider_chain: Box::new([Arc::from("")]),
+        exit_group: None,
+        rule: Some(MatchedRule {
+            type_name: Arc::from("Lazycat"),
+            payload: Arc::from(payload),
+            index: None,
+        }),
+        http_pending: false,
+        smart: false,
+        rematched: false,
+        claim: None,
+        lazycat_host,
+    }
+}
+
+fn lazycat_direct(
+    lazycat: &LazycatRuntime,
+    runtime: &Runtime,
+    flow: &FlowState,
+    host_key: Option<&str>,
+    touch: Touch,
+    payload: &str,
+) -> io::Result<Decision> {
+    let rule = Some(MatchedRule {
+        type_name: Arc::from("Lazycat"),
+        payload: Arc::from(payload),
+        index: None,
+    });
+    if let Some(leaf) = lazycat.direct.clone() {
+        return Ok(Decision {
+            target: "DIRECT".to_string(),
+            leaf,
+            direct: true,
+            carried: OnceLock::new(),
+            chain: Box::new([Arc::from("DIRECT")]),
+            provider_chain: Box::new([Arc::from("")]),
+            exit_group: None,
+            rule,
+            http_pending: false,
+            smart: false,
+            rematched: false,
+            claim: None,
+            lazycat_host: None,
+        });
+    }
+    let mut decision = resolve_named(runtime, flow, host_key, touch, "DIRECT")?;
+    decision.rule = rule;
+    Ok(decision)
+}
+
+fn strip_brackets(text: &str) -> &str {
+    text.strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(text)
 }
 
 struct LazycatDomainMatcher {
@@ -335,5 +558,55 @@ mod tests {
         assert!(!matcher.matches("heiyu.space"));
         assert!(matcher.matches("box.example.test"));
         assert!(!matcher.matches("sub.box.example.test"));
+    }
+
+    #[test]
+    fn cidr_compilation_falls_back_when_empty_and_matches_v4_v6_and_hosts() {
+        let fallback = LazycatRuntime {
+            enabled: true,
+            cidrs: LazycatRuntime::compile_cidrs(&[]),
+            ..LazycatRuntime::default()
+        };
+        assert_eq!(
+            fallback.match_ip("fc03:1136:38ca::1".parse().unwrap()),
+            Some(VIRTUAL_IPV6_CIDR.into())
+        );
+        assert_eq!(fallback.match_ip("10.10.0.1".parse().unwrap()), None);
+
+        let custom = LazycatRuntime {
+            enabled: true,
+            cidrs: LazycatRuntime::compile_cidrs(&[
+                "".into(),
+                "not-a-cidr".into(),
+                "10.10.0.0/16".into(),
+                " 192.168.1.5 ".into(),
+                "[fc03:1136:3800::1]".into(),
+                "fd12:3456::/32".into(),
+            ]),
+            ..LazycatRuntime::default()
+        };
+        assert_eq!(
+            custom.match_ip("10.10.255.1".parse().unwrap()),
+            Some("10.10.0.0/16".into())
+        );
+        assert_eq!(
+            custom.match_ip("::ffff:10.10.0.9".parse().unwrap()),
+            Some("10.10.0.0/16".into())
+        );
+        assert_eq!(
+            custom.match_ip("192.168.1.5".parse().unwrap()),
+            Some("192.168.1.5/32".into())
+        );
+        assert_eq!(custom.match_ip("192.168.1.6".parse().unwrap()), None);
+        assert_eq!(
+            custom.match_ip_host("[fc03:1136:3800::1]"),
+            Some("fc03:1136:3800::1/128".into())
+        );
+        assert_eq!(
+            custom.match_ip_host("fd12:3456::abcd"),
+            Some("fd12:3456::/32".into())
+        );
+        assert_eq!(custom.match_ip_host("fc03:1136:3800::2"), None);
+        assert_eq!(custom.match_ip_host("heiyu.space"), None);
     }
 }

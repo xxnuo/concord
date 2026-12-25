@@ -2851,6 +2851,15 @@
             "type": "string"
           }
         },
+        "cidrs": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
         "bypass-executable": {
           "type": [
             "string",
