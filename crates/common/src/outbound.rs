@@ -472,6 +472,14 @@ pub trait NodeDialer: Send + Sync {
         cx: &DialCx<'_>,
         hint: &Address,
     ) -> io::Result<Arc<dyn PacketSession>>;
+
+    async fn dial_lazycat(
+        &self,
+        _cx: &DialCx<'_>,
+        _dst: &Address,
+    ) -> Option<io::Result<BoxStream>> {
+        None
+    }
 }
 
 #[derive(Clone)]

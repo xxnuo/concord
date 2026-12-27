@@ -1,13 +1,15 @@
+use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use concord_common::Tasks;
+use async_trait::async_trait;
 use concord_common::addr::unmap_socket;
+use concord_common::{Address, BoxStream, DialCx, NodeDialer, PacketSession, Tasks};
 use concord_config::lazycat::LazycatConfig;
 use concord_net::LoopbackGuard;
 use concord_tun::Prefix;
-use concord_tunnel::{LAZYCAT, LazycatRuntime};
+use concord_tunnel::{LAZYCAT, LazycatRuntime, Tunnel};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -15,6 +17,8 @@ use serde::{Deserialize, Serialize};
 pub struct LazycatPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enable: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coexist: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy_addr: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -40,6 +44,7 @@ pub(crate) fn merge_patch(into: &mut Option<Box<LazycatPatch>>, later: Option<&L
     }
     let current = into.get_or_insert_with(|| Box::new(LazycatPatch::default()));
     take(&mut current.enable, &later.enable);
+    take(&mut current.coexist, &later.coexist);
     take(&mut current.proxy_addr, &later.proxy_addr);
     take(&mut current.username, &later.username);
     take(&mut current.password, &later.password);
@@ -54,6 +59,9 @@ pub(crate) fn assign(config: &mut LazycatConfig, patch: Option<&LazycatPatch>) {
     };
     if let Some(enable) = patch.enable {
         config.enable = enable;
+    }
+    if let Some(coexist) = patch.coexist {
+        config.coexist = coexist;
     }
     if let Some(proxy_addr) = &patch.proxy_addr {
         config.proxy_addr = proxy_addr.trim().to_string();
@@ -105,6 +113,7 @@ pub(crate) fn forced_routes(config: &LazycatConfig) -> Vec<Prefix> {
     }
     LazycatRuntime::compile_cidrs(&config.cidrs)
         .into_iter()
+        .filter(|cidr| !(config.coexist && LazycatRuntime::is_virtual_ip(cidr.addr())))
         .filter_map(|cidr| Prefix::new(cidr.addr(), cidr.prefix()).map(|p| p.masked()))
         .collect()
 }
@@ -149,6 +158,7 @@ pub(crate) fn build_runtime(
     ));
     LazycatRuntime {
         enabled: true,
+        coexist: config.coexist,
         proxy_addr,
         domains: LazycatRuntime::compile_domains(&config.domains),
         cidrs: LazycatRuntime::compile_cidrs(&config.cidrs),
@@ -156,4 +166,33 @@ pub(crate) fn build_runtime(
         outbound,
         direct,
     }
+}
+
+struct LazycatNodes {
+    inner: Arc<dyn NodeDialer>,
+    tunnel: Tunnel,
+}
+
+#[async_trait]
+impl NodeDialer for LazycatNodes {
+    async fn dial_via(&self, name: &str, cx: &DialCx<'_>, dst: &Address) -> io::Result<BoxStream> {
+        self.inner.dial_via(name, cx, dst).await
+    }
+
+    async fn associate_via(
+        &self,
+        name: &str,
+        cx: &DialCx<'_>,
+        hint: &Address,
+    ) -> io::Result<Arc<dyn PacketSession>> {
+        self.inner.associate_via(name, cx, hint).await
+    }
+
+    async fn dial_lazycat(&self, cx: &DialCx<'_>, dst: &Address) -> Option<io::Result<BoxStream>> {
+        self.tunnel.dial_lazycat(cx, dst).await
+    }
+}
+
+pub(crate) fn wrap_nodes(inner: Arc<dyn NodeDialer>, tunnel: Tunnel) -> Arc<dyn NodeDialer> {
+    Arc::new(LazycatNodes { inner, tunnel })
 }

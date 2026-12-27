@@ -115,6 +115,7 @@ pub(super) fn dial_env(
 ) -> EnvFactory {
     let sockets = shared.sockets.clone();
     let resolver = dns.for_dial(Some(shared.tunnel.live_dns()));
+    let tunnel = shared.tunnel.clone();
     let events = shared.events.clone();
     let opts = opts.clone();
     let mesh = globals.mesh.clone();
@@ -122,7 +123,7 @@ pub(super) fn dial_env(
     Arc::new(move |nodes: Arc<dyn NodeDialer>| DialEnv {
         sockets: sockets.clone(),
         resolver: resolver.clone(),
-        nodes,
+        nodes: crate::lazycat::wrap_nodes(nodes, tunnel.clone()),
         events: events.clone(),
         sock_opts: opts.clone(),
         tcp_concurrent,

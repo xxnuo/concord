@@ -5,6 +5,7 @@ use crate::lenient::Fields;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LazycatConfig {
     pub enable: bool,
+    pub coexist: bool,
     pub proxy_addr: String,
     pub username: String,
     pub password: String,
@@ -18,6 +19,7 @@ impl LazycatConfig {
         let mut f = Fields::new(map, "lazycat", false);
         Ok(LazycatConfig {
             enable: f.boolean("enable")?,
+            coexist: f.boolean("coexist")?,
             proxy_addr: f.string("proxy-addr")?.trim().to_string(),
             username: f.string("username")?,
             password: f.string("password")?,
@@ -47,6 +49,7 @@ mod tests {
     fn reads_all_fields() {
         let cfg = read(json!({
             "enable": true,
+            "coexist": true,
             "proxy-addr": " 127.0.0.1:12345 ",
             "username": "u",
             "password": "p",
@@ -56,6 +59,7 @@ mod tests {
         }))
         .unwrap();
         assert!(cfg.enable);
+        assert!(cfg.coexist);
         assert_eq!(cfg.proxy_addr, "127.0.0.1:12345");
         assert_eq!(cfg.username, "u");
         assert_eq!(cfg.password, "p");

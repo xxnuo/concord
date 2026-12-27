@@ -376,6 +376,8 @@ pub struct LazycatPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enable: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coexist: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy_addr: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,

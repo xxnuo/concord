@@ -142,6 +142,14 @@ impl Egress {
             inner.admits(via)?;
             return cx.env.nodes.dial_via(via, &inner, server).await;
         }
+        if self.name.as_ref() != "LAZYCAT" {
+            let inner = cx.enter(&self.name)?;
+            if let Some(result) = cx.env.nodes.dial_lazycat(&inner, server).await {
+                let stream = result?;
+                cx.mark(ConnStep::Connected);
+                return Ok(stream);
+            }
+        }
         let proxy_cx = DialCx::new(cx.env, Initiator::Proxy, cx.deadline);
         let stream = dial_stream(&proxy_cx, server, self.version, &self.sock_opts(cx.env)).await?;
         cx.mark(ConnStep::Connected);

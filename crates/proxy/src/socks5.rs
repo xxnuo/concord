@@ -125,7 +125,9 @@ impl Outbound for Socks5 {
         let Address::Socket(mut relay) = bound else {
             return Err(fail("invalid UDP bind address"));
         };
-        if relay.ip().is_unspecified() {
+        let remote_loopback =
+            concord_common::addr::unmap(relay.ip()).is_loopback() && !self.is_loopback_server();
+        if relay.ip().is_unspecified() || remote_loopback {
             relay.set_ip(self.server_ip(cx, control.peer_addr()).await?);
         }
         let closed = Arc::new(AtomicBool::new(false));
@@ -142,20 +144,37 @@ impl Outbound for Socks5 {
 }
 
 impl Socks5 {
+    fn is_loopback_server(&self) -> bool {
+        match &self.link.server {
+            Address::Socket(addr) => concord_common::addr::unmap(addr.ip()).is_loopback(),
+            Address::Domain(host, _) => {
+                host.trim_end_matches('.').eq_ignore_ascii_case("localhost")
+            }
+        }
+    }
+
     async fn server_ip(&self, cx: &DialCx<'_>, peer: Option<SocketAddr>) -> io::Result<IpAddr> {
-        if let Some(peer) = peer.filter(|_| !self.link.egress.is_via()) {
+        if let Some(peer) = peer.filter(|peer| {
+            !self.link.egress.is_via()
+                && (self.is_loopback_server()
+                    || !concord_common::addr::unmap(peer.ip()).is_loopback())
+        }) {
             return Ok(peer.ip());
         }
         match &self.link.server {
             Address::Socket(addr) => Ok(addr.ip()),
             Address::Domain(host, _) => {
+                let version = match self.link.egress.version() {
+                    IpVersion::Dual => IpVersion::Ipv4Prefer,
+                    other => other,
+                };
                 let found = cx
                     .env
                     .resolver
-                    .lookup(host, IpVersion::Ipv4Prefer, Initiator::Proxy)
+                    .lookup(host, version, Initiator::Proxy)
                     .await?;
                 found
-                    .first(IpVersion::Ipv4Prefer)
+                    .first(version)
                     .ok_or_else(|| concord_common::CoreError::IpNotFound(host.to_string()).into())
             }
         }
@@ -811,5 +830,74 @@ mod tests {
         })
         .await
         .expect("socks5 handshake over gun timed out");
+    }
+
+    #[tokio::test]
+    async fn remote_loopback_udp_bind_resolves_server_ip_ignoring_loopback_carrier() {
+        use std::net::Ipv6Addr;
+
+        use concord_common::{HostResolver, LookupIps};
+        use concord_config::proxy::{CommonOpts, IpVersionPref};
+
+        struct FixedResolver(IpAddr);
+
+        #[async_trait]
+        impl HostResolver for FixedResolver {
+            async fn lookup(
+                &self,
+                _host: &str,
+                version: IpVersion,
+                _initiator: Initiator,
+            ) -> io::Result<LookupIps> {
+                assert_eq!(version, IpVersion::Ipv6);
+                match self.0 {
+                    ip @ IpAddr::V4(_) => Ok(LookupIps {
+                        v4: vec![ip],
+                        v6: Vec::new(),
+                    }),
+                    ip @ IpAddr::V6(_) => Ok(LookupIps {
+                        v4: Vec::new(),
+                        v6: vec![ip],
+                    }),
+                }
+            }
+        }
+
+        let target_v6: IpAddr = "fc03:1136:3811:a094:faee:5ede:df66:0"
+            .parse::<Ipv6Addr>()
+            .unwrap()
+            .into();
+        let common = CommonOpts {
+            ip_version: IpVersionPref::V6,
+            ..CommonOpts::default()
+        };
+        let egress = crate::node::Egress::new("peer", &common);
+        let node = Socks5 {
+            info: egress.info(
+                OutboundKind::Socks5,
+                "11-a094-faee-5ede-df66-0.d.heiyu.space",
+                17890,
+                true,
+            ),
+            link: Link::plain_egress(
+                egress,
+                "11-a094-faee-5ede-df66-0.d.heiyu.space",
+                17890,
+                &crate::testing::test_tasks(),
+            ),
+            auth: None,
+        };
+        assert!(!node.is_loopback_server());
+
+        let mut env = test_env();
+        env.resolver = Arc::new(FixedResolver(target_v6));
+        let cx = DialCx::new(&env, Initiator::Direct, None);
+        let loopback_carrier = Some(SocketAddr::from(([127, 0, 0, 1], 56417)));
+        assert_eq!(
+            node.server_ip(&cx, loopback_carrier).await.unwrap(),
+            target_v6
+        );
+        let direct_remote = Some(SocketAddr::new(target_v6, 17890));
+        assert_eq!(node.server_ip(&cx, direct_remote).await.unwrap(), target_v6);
     }
 }

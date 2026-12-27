@@ -345,6 +345,7 @@ const SAMPLES: &[(&str, &str)] = &[
     ),
     ("lazycat", "lazycat: {enable: true}"),
     ("lazycat.enable", "lazycat: {enable: true}"),
+    ("lazycat.coexist", "lazycat: {coexist: true}"),
     (
         "lazycat.proxy-addr",
         "lazycat: {proxy-addr: \"127.0.0.1:12345\"}",

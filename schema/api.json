@@ -2824,6 +2824,12 @@
             "null"
           ]
         },
+        "coexist": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "proxy-addr": {
           "type": [
             "string",

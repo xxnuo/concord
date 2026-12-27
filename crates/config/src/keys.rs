@@ -340,6 +340,7 @@ pub const MESH_TAILSCALE_KEYS: &[&str] = &[
 
 pub const LAZYCAT_KEYS: &[&str] = &[
     "enable",
+    "coexist",
     "proxy-addr",
     "username",
     "password",
@@ -592,6 +593,7 @@ pub fn mesh_tailscale_defaults() -> Map {
 pub fn lazycat_defaults() -> Map {
     into_map(json!({
         "enable": false,
+        "coexist": false,
         "proxy-addr": "",
         "username": "",
         "password": "",

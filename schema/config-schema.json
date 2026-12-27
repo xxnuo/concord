@@ -428,6 +428,7 @@
     "t0": [],
     "t1": [
       "enable",
+      "coexist",
       "proxy-addr",
       "username",
       "password",
@@ -439,6 +440,7 @@
     "inert": [],
     "defaults": {
       "enable": false,
+      "coexist": false,
       "proxy-addr": "",
       "username": "",
       "password": "",

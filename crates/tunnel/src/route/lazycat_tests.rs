@@ -144,6 +144,7 @@ async fn bypass_executable_works_with_find_process_off_and_global_mode() {
         live,
         LazycatRuntime {
             enabled: true,
+            coexist: false,
             proxy_addr: Some("127.0.0.1:12345".parse().unwrap()),
             domains: LazycatRuntime::compile_domains(&["*.heiyu.space".into()]),
             cidrs: LazycatRuntime::compile_cidrs(&[]),
@@ -176,6 +177,7 @@ async fn non_bypass_process_does_not_leak_process_info_when_find_process_off() {
         live,
         LazycatRuntime {
             enabled: true,
+            coexist: false,
             proxy_addr: Some("127.0.0.1:12345".parse().unwrap()),
             domains: LazycatRuntime::compile_domains(&["*.heiyu.space".into()]),
             cidrs: LazycatRuntime::compile_cidrs(&[]),
@@ -213,6 +215,7 @@ async fn proxy_addr_and_control_domains_bypass_global_mode() {
         live,
         LazycatRuntime {
             enabled: true,
+            coexist: false,
             proxy_addr: Some("127.0.0.1:12345".parse().unwrap()),
             domains: LazycatRuntime::compile_domains(&[
                 "heiyu.space".into(),
@@ -259,6 +262,7 @@ async fn microserver_domains_use_hidden_outbound_and_preserve_domain_target() {
         live,
         LazycatRuntime {
             enabled: true,
+            coexist: false,
             proxy_addr: Some("127.0.0.1:12345".parse().unwrap()),
             domains: LazycatRuntime::compile_domains(&[
                 "heiyu.space".into(),
@@ -317,6 +321,7 @@ async fn direct_virtual_ipv6_uses_hidden_lazycat_outbound_for_tcp_only() {
         live,
         LazycatRuntime {
             enabled: true,
+            coexist: false,
             proxy_addr: Some("127.0.0.1:12345".parse().unwrap()),
             domains: Vec::new(),
             cidrs: LazycatRuntime::compile_cidrs(&[]),
@@ -373,6 +378,7 @@ async fn configured_ipv4_and_ipv6_cidrs_route_tcp_to_lazycat() {
         live,
         LazycatRuntime {
             enabled: true,
+            coexist: false,
             proxy_addr: Some("127.0.0.1:12345".parse().unwrap()),
             domains: Vec::new(),
             cidrs: LazycatRuntime::compile_cidrs(&[

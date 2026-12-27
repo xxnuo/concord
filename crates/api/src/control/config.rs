@@ -331,6 +331,7 @@ impl Control {
                 lazycat: params.lazycat.map(|lc| {
                     Box::new(EngineLazycatPatch {
                         enable: lc.enable,
+                        coexist: lc.coexist,
                         proxy_addr: lc.proxy_addr,
                         username: lc.username,
                         password: lc.password,

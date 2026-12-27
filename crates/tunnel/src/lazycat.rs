@@ -5,7 +5,9 @@ use std::time::Instant;
 
 use concord_common::addr::unmap;
 use concord_common::cidr::IpCidr;
-use concord_common::{FindProcessMode, Host, InboundKind, Network, Outbound, ProcessInfo};
+use concord_common::{
+    Address, BoxStream, DialCx, FindProcessMode, Host, InboundKind, Network, Outbound, ProcessInfo,
+};
 use concord_group::Touch;
 
 use crate::flow::FlowState;
@@ -108,6 +110,7 @@ impl LazycatCidr {
 #[derive(Default)]
 pub struct LazycatRuntime {
     pub enabled: bool,
+    pub coexist: bool,
     pub proxy_addr: Option<SocketAddr>,
     pub domains: Vec<LazycatDomain>,
     pub cidrs: Vec<LazycatCidr>,
@@ -190,11 +193,44 @@ impl LazycatRuntime {
     }
 
     pub fn force_fake_ip_matcher(&self) -> Option<Arc<dyn concord_dns::DomainMatch>> {
-        (self.enabled && !self.domains.is_empty()).then(|| {
+        (self.enabled && !self.coexist && !self.domains.is_empty()).then(|| {
             Arc::new(LazycatDomainMatcher {
                 domains: self.domains.clone(),
             }) as Arc<dyn concord_dns::DomainMatch>
         })
+    }
+
+    pub fn matches_outbound(&self, dst: &Address) -> bool {
+        if !self.enabled || self.outbound.is_none() {
+            return false;
+        }
+        match dst {
+            Address::Domain(host, port) => {
+                if self.matches_proxy_addr(None, Some(host), *port) || Self::is_control_domain(host)
+                {
+                    return false;
+                }
+                self.match_domain(host).is_some() || self.match_ip_host(host).is_some()
+            }
+            Address::Socket(sock) => {
+                if self.matches_proxy_addr(Some(sock.ip()), None, sock.port()) {
+                    return false;
+                }
+                self.match_ip(sock.ip()).is_some()
+            }
+        }
+    }
+
+    pub async fn dial_outbound(
+        &self,
+        cx: &DialCx<'_>,
+        dst: &Address,
+    ) -> Option<io::Result<BoxStream>> {
+        if !self.matches_outbound(dst) {
+            return None;
+        }
+        let outbound = self.outbound.clone()?;
+        Some(outbound.connect(cx, dst).await)
     }
 
     pub fn is_virtual_ip(ip: IpAddr) -> bool {
@@ -558,6 +594,12 @@ mod tests {
         assert!(!matcher.matches("heiyu.space"));
         assert!(matcher.matches("box.example.test"));
         assert!(!matcher.matches("sub.box.example.test"));
+
+        let coexisting = LazycatRuntime {
+            coexist: true,
+            ..active
+        };
+        assert!(coexisting.force_fake_ip_matcher().is_none());
     }
 
     #[test]

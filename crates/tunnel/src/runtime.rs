@@ -439,6 +439,16 @@ impl Tunnel {
         }
     }
 
+    pub async fn dial_lazycat(
+        &self,
+        cx: &concord_common::DialCx<'_>,
+        dst: &Address,
+    ) -> Option<io::Result<BoxStream>> {
+        let runtime = self.runtime()?;
+        let lazycat = Arc::clone(&*runtime.lazycat());
+        lazycat.dial_outbound(cx, dst).await
+    }
+
     pub fn tasks(&self) -> &Tasks {
         &self.inner.tasks
     }

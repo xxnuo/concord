@@ -476,6 +476,7 @@ fn lazycat_desired_tun_tracks_enable_bypass_cidrs_and_ipv6_need() {
     };
     let on_other_domains = LazycatConfig {
         enable: true,
+        coexist: false,
         proxy_addr: "127.0.0.1:54321".into(),
         username: "u".into(),
         password: "p".into(),
@@ -495,6 +496,17 @@ fn lazycat_desired_tun_tracks_enable_bypass_cidrs_and_ipv6_need() {
         cidrs: vec!["10.20.0.0/16".into()],
         ..on_same_tun_fields.clone()
     };
+    let on_coexist = LazycatConfig {
+        enable: true,
+        coexist: true,
+        cidrs: vec!["fc03:1136:3800::/40".into(), "10.10.0.0/16".into()],
+        ..LazycatConfig::default()
+    };
+    let on_coexist_default = LazycatConfig {
+        enable: true,
+        coexist: true,
+        ..LazycatConfig::default()
+    };
 
     assert!(crate::lazycat::needs_ipv6(&crate::lazycat::forced_routes(
         &on_default_v6
@@ -502,7 +514,16 @@ fn lazycat_desired_tun_tracks_enable_bypass_cidrs_and_ipv6_need() {
     assert!(!crate::lazycat::needs_ipv6(&crate::lazycat::forced_routes(
         &on_v4_only
     )));
+    assert!(crate::lazycat::forced_routes(&on_coexist_default).is_empty());
+    assert!(!crate::lazycat::needs_ipv6(&crate::lazycat::forced_routes(
+        &on_coexist
+    )));
+    assert_eq!(crate::lazycat::forced_routes(&on_coexist).len(), 1);
     assert_ne!(desired_for(&off, false), desired_for(&on_default_v6, false));
+    assert_ne!(
+        desired_for(&on_default_v6, false),
+        desired_for(&on_coexist_default, false)
+    );
     assert_ne!(
         desired_for(&on_default_v6, false),
         desired_for(&on_v4_only, false)
@@ -519,4 +540,189 @@ fn lazycat_desired_tun_tracks_enable_bypass_cidrs_and_ipv6_need() {
         desired_for(&on_same_tun_fields, true),
         desired_for(&on_changed_cidrs, true)
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn proxy_outbound_dials_lazycat_targets_through_lazycat_http_proxy() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_addr = listener.local_addr().unwrap();
+    let seen = Arc::new(tokio::sync::Mutex::new(Vec::<String>::new()));
+    let seen_server = Arc::clone(&seen);
+
+    let server = tokio::spawn(async move {
+        while let Ok((mut conn, _)) = listener.accept().await {
+            let seen = Arc::clone(&seen_server);
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0u8; 1];
+                    if conn.read_exact(&mut byte).await.is_err() {
+                        return;
+                    }
+                    head.push(byte[0]);
+                }
+                let text = String::from_utf8_lossy(&head).into_owned();
+                let first = text.lines().next().unwrap_or_default().to_string();
+                seen.lock().await.push(first);
+                if conn
+                    .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+                let mut greeting = [0u8; 3];
+                if conn.read_exact(&mut greeting).await.is_err() {
+                    return;
+                }
+                if conn.write_all(&[5, 0]).await.is_err() {
+                    return;
+                }
+                let mut req_head = [0u8; 4];
+                if conn.read_exact(&mut req_head).await.is_err() {
+                    return;
+                }
+                let rest = match req_head[3] {
+                    1 => 6,
+                    3 => {
+                        let mut len = [0u8; 1];
+                        if conn.read_exact(&mut len).await.is_err() {
+                            return;
+                        }
+                        usize::from(len[0]) + 2
+                    }
+                    4 => 18,
+                    _ => return,
+                };
+                let mut tail = vec![0u8; rest];
+                if conn.read_exact(&mut tail).await.is_err() {
+                    return;
+                }
+                let _ = conn.write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0]).await;
+                let _ = conn.write_all(b"ok-via-lazycat").await;
+            });
+        }
+    });
+
+    let home = tempfile::tempdir().unwrap();
+    let yaml = format!(
+        "mixed-port: 0\n\
+         lazycat:\n\
+         \x20 enable: true\n\
+         \x20 coexist: true\n\
+         \x20 proxy-addr: {proxy_addr}\n\
+         \x20 username: u\n\
+         \x20 password: p\n\
+         \x20 domains:\n\
+         \x20   - '*.d.heiyu.space'\n\
+         \x20 cidrs:\n\
+         \x20   - 'fc03:1136:3800::/40'\n\
+         proxies:\n\
+         \x20 - {{name: peer-domain, type: socks5, server: 11-a094-faee-5ede-df66-0.d.heiyu.space, port: 17890, ip-version: ipv6}}\n\
+         \x20 - {{name: peer-ip, type: socks5, server: 'fc03:1136:3811:a094:faee:5ede:df66:0', port: 17890, ip-version: ipv6}}\n\
+         rules:\n\
+         \x20 - MATCH,DIRECT\n"
+    );
+    let engine = setup_engine(home.path(), &yaml).await;
+    let rt = engine.shared.tunnel.runtime().unwrap();
+    let env = rt.outbounds.env();
+    let cx = concord_common::DialCx::new(&env, Initiator::Direct, None);
+
+    for (node, expected_line) in [
+        (
+            "peer-domain",
+            "CONNECT 11-a094-faee-5ede-df66-0.d.heiyu.space:17890 HTTP/1.1",
+        ),
+        (
+            "peer-ip",
+            "CONNECT [fc03:1136:3811:a094:faee:5ede:df66:0]:17890 HTTP/1.1",
+        ),
+    ] {
+        let mut stream = env
+            .nodes
+            .dial_via(node, &cx, &Address::new("example.com", 80))
+            .await
+            .unwrap();
+        let mut reply = [0u8; 14];
+        stream.read_exact(&mut reply).await.unwrap();
+        assert_eq!(&reply, b"ok-via-lazycat");
+        assert!(
+            seen.lock().await.iter().any(|line| line == expected_line),
+            "expected {expected_line}, got {:?}",
+            *seen.lock().await
+        );
+    }
+
+    engine.shutdown().await;
+    server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lazycat_coexist_patch_toggles_forced_fake_ip_in_place() {
+    let real = Ipv4Addr::new(10, 9, 1, 9);
+    let (dns_addr, dns_server) = spawn_mock_dns(real).await;
+    let home = tempfile::tempdir().unwrap();
+    let yaml = format!(
+        "mixed-port: 0\n\
+         dns:\n\
+         \x20 enable: true\n\
+         \x20 enhanced-mode: fake-ip\n\
+         \x20 fake-ip-range: 198.18.0.1/16\n\
+         \x20 fake-ip-filter:\n\
+         \x20   - '+.heiyu.space'\n\
+         \x20 nameserver:\n\
+         \x20   - {dns_addr}\n\
+         lazycat:\n\
+         \x20 enable: true\n\
+         \x20 coexist: true\n\
+         \x20 domains:\n\
+         \x20   - '*.heiyu.space'\n\
+         rules:\n\
+         \x20 - MATCH,DIRECT\n"
+    );
+    let engine = setup_engine(home.path(), &yaml).await;
+    let rt = engine.shared.tunnel.runtime().unwrap();
+    assert_eq!(
+        ask_a(&rt.dns, "app.wl2.heiyu.space").await,
+        IpAddr::V4(real)
+    );
+
+    engine
+        .update(
+            GeneralPatch {
+                lazycat: Some(Box::new(LazycatPatch {
+                    coexist: Some(false),
+                    ..LazycatPatch::default()
+                })),
+                ..GeneralPatch::default()
+            }
+            .into(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        rt.dns
+            .is_fake_ip(ask_a(&rt.dns, "app.wl2.heiyu.space").await)
+    );
+
+    engine
+        .update(
+            GeneralPatch {
+                lazycat: Some(Box::new(LazycatPatch {
+                    coexist: Some(true),
+                    ..LazycatPatch::default()
+                })),
+                ..GeneralPatch::default()
+            }
+            .into(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        ask_a(&rt.dns, "app.wl2.heiyu.space").await,
+        IpAddr::V4(real)
+    );
+
+    engine.shutdown().await;
+    dns_server.abort();
 }
